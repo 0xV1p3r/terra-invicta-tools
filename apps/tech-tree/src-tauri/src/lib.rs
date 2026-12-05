@@ -279,6 +279,13 @@ async fn plan_mark(state: State<'_, AppState>, lang: String, campaign: Campaign,
     run_blocking(state, move |b| CampaignPlan::open(b, &lang, &campaign)?.mark(&key, with_prereqs)).await
 }
 
+/// The campaign with `key` completed `count` times (at least once; research not completed yet
+/// must have its requirements completed, and only repeating research counts more than once).
+#[tauri::command]
+async fn plan_set_count(state: State<'_, AppState>, lang: String, campaign: Campaign, key: String, count: u32) -> CmdResult<Campaign> {
+    run_blocking(state, move |b| CampaignPlan::open(b, &lang, &campaign)?.set_count(&key, count)).await
+}
+
 /// The campaign with `key` un-marked, and the completed research that loses a requirement through
 /// it if that is `confirmed`; otherwise what would be un-marked with it, to confirm.
 #[tauri::command]
@@ -349,6 +356,7 @@ pub fn run() {
             get_plan,
             get_plan_graph,
             plan_mark,
+            plan_set_count,
             plan_unmark,
             default_save_dir,
             import_save

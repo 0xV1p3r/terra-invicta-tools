@@ -640,6 +640,7 @@ pub fn get_entity(b: &Backend, scope: &ScopeArgs, key: &str) -> CmdResult<Entity
         stats: entity_stats(&view, &texts, id, spoilers),
         research_cost: is_research.then(|| view.research_cost(id)),
         total_cost: is_research.then(|| required_cost(graph, &view, id)),
+        repeats: is_research && view.repeats(id),
         record: record.clone(),
     })
 }

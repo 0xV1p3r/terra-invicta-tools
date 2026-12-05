@@ -33,6 +33,11 @@ stats: EntityStats | null, researchCost: number | null,
  */
 totalCost: number | null, 
 /**
+ * Research that can be completed more than once (a repeatable project or an end-game tech):
+ * the planner counts its completions.
+ */
+repeats: boolean, 
+/**
  * The raw record in use (for a "data" tab).
  */
 record: Record<string, unknown>, };

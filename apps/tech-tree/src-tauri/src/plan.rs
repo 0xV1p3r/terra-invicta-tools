@@ -212,6 +212,29 @@ impl<'d> CampaignPlan<'d> {
         Ok(campaign)
     }
 
+    /// The campaign with `key` completed `count` times (at least once: [`CampaignPlan::unmark`]
+    /// un-marks). Research not completed yet must have every requirement completed, as for
+    /// [`CampaignPlan::mark`]; only research that repeats is completed more than once.
+    pub fn set_count(&self, key: &str, count: u32) -> CmdResult<Campaign> {
+        let id = self.id(key)?;
+        if count == 0 {
+            return Err(CmdError::msg(format!("un-mark {key} instead of completing it 0 times")));
+        }
+        if count > 1 && !self.view.repeats(id) {
+            return Err(CmdError::msg(format!("{key} can only be completed once")));
+        }
+        let mut campaign = self.mark(key, false)?;
+        let mut first = true;
+        campaign.completed.retain_mut(|c| {
+            if research(&self.view, &c.key) != Some(id) {
+                return true;
+            }
+            c.count = count;
+            std::mem::replace(&mut first, false)
+        });
+        Ok(campaign)
+    }
+
     /// The campaign with `key` no longer completed, nor the completed research that loses a
     /// requirement through it, if that research is `confirmed` (in any order). Otherwise the
     /// campaign is left alone and [`Unmarked::Confirm`] names what would be un-marked now: the
@@ -456,6 +479,26 @@ mod tests {
         let p = plan(&ds, &c);
         assert_eq!(p.unmark(A, &strings(&[B])).unwrap(), Unmarked::Confirm { lost: strings(&[B, C]) });
         assert!(keys(&unmarked(p.unmark(A, &strings(&[C, B])))).is_empty());
+    }
+
+    #[test]
+    fn set_count_checks_requirements_and_repeats() {
+        let ds = small();
+        let mut c = campaign();
+        // R needs A: not completed yet, it can't be counted either
+        assert!(plan(&ds, &c).set_count(R, 2).is_err());
+        c.completed = completed(&[(A, 1)]);
+        let p = plan(&ds, &c);
+        let counted = p.set_count(R, 3).unwrap();
+        assert_eq!(keys(&counted), [(A, 1), (R, 3)]);
+        // A is not repeatable, and 0 is un-marking
+        assert!(p.set_count(A, 2).is_err());
+        assert_eq!(p.set_count(A, 1).unwrap(), c);
+        assert!(p.set_count(R, 0).is_err());
+        // a count replaces every entry of the key
+        let mut twice = counted.clone();
+        twice.completed.push(Completion { key: R.into(), count: 1 });
+        assert_eq!(keys(&plan(&ds, &twice).set_count(R, 2).unwrap()), [(A, 1), (R, 2)]);
     }
 
     fn real_campaign(b: &Backend) -> Campaign {
