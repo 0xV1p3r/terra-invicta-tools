@@ -11,8 +11,6 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use serde_json::Value;
-
 use crate::dataset::EntityId;
 use crate::graph::ResearchGraph;
 use crate::view::View;
@@ -161,14 +159,12 @@ impl<'a, 'd> Planner<'a, 'd> {
         self.graph.requirements(id).iter().all(|g| g.options.iter().any(|o| progress.is_done(*o)))
     }
 
-    /// Cost of researching `id` once more: `researchCost × (1 + completions)` for repeatable
+    /// Cost of researching `id` once more: [`View::research_cost`] `× (1 + completions)` for repeatable
     /// projects and end-game techs (the latter repeat per category, one tech each), else `researchCost`.
     /// Campaign speed settings are not applied.
     pub fn cost(&self, id: EntityId) -> f64 {
-        let record = self.view.record(id);
-        let base = record.and_then(|r| r.get("researchCost")).and_then(Value::as_f64).unwrap_or(0.0).max(0.0);
-        let flag = |key: &str| record.and_then(|r| r.get(key)).and_then(Value::as_bool).unwrap_or(false);
-        if flag("repeatable") || flag("endGameTech") {
+        let base = self.view.research_cost(id);
+        if self.view.repeats(id) {
             base * f64::from(1 + self.progress.count(id))
         } else {
             base

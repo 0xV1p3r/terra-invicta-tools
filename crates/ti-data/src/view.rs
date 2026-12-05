@@ -270,6 +270,36 @@ impl<'d> View<'d> {
         (&*self.ds.entity(id).template == model::HAB_MODULE).then(|| model::parse(self.record(id)?))?
     }
 
+    // ---- research -------------------------------------------------------
+
+    /// Listed research cost of a tech or project (`researchCost`); a missing or negative
+    /// cost counts as 0. Repeat scaling is [`Planner::cost`](crate::Planner::cost)'s.
+    pub fn research_cost(&self, id: EntityId) -> f64 {
+        self.record(id)
+            .and_then(|r| r.get("researchCost"))
+            .and_then(Value::as_f64)
+            .map_or(0.0, |c| c.max(0.0))
+    }
+
+    /// An end-game tech (`endGameTech`): it repeats, counted per category.
+    pub fn is_end_game_tech(&self, id: EntityId) -> bool {
+        self.flag(id, "endGameTech")
+    }
+
+    /// A repeatable project (`repeatable`).
+    pub fn is_repeatable(&self, id: EntityId) -> bool {
+        self.flag(id, "repeatable")
+    }
+
+    /// Can be completed more than once: repeatable projects and end-game techs.
+    pub fn repeats(&self, id: EntityId) -> bool {
+        self.is_repeatable(id) || self.is_end_game_tech(id)
+    }
+
+    fn flag(&self, id: EntityId, key: &str) -> bool {
+        self.record(id).and_then(|r| r.get(key)).and_then(Value::as_bool).unwrap_or(false)
+    }
+
     // ---- texts ----------------------------------------------------------
 
     pub fn name(&self, texts: &Texts, id: EntityId) -> String {
@@ -784,5 +814,35 @@ mod tests {
         let to: Vec<&str> = view.references_from(t).iter().map(|r| &*ds.entity(r.to).data_name).collect();
         assert_eq!(to, ["E1", "E2"]);
         assert_eq!(view.references_to(id(&ds, model::EFFECT, "E1")).len(), 1);
+    }
+
+    #[test]
+    fn research_cost_and_repeats() {
+        let ds = dataset(
+            &[
+                (META, vec![scenario("S", 1, &[], None)]),
+                (
+                    model::TECH,
+                    vec![
+                        json!({"dataName": "T", "researchCost": 120.5}),
+                        json!({"dataName": "Neg", "researchCost": -5}),
+                        json!({"dataName": "None"}),
+                        json!({"dataName": "E", "researchCost": 10, "endGameTech": true}),
+                    ],
+                ),
+                (model::PROJECT, vec![json!({"dataName": "R", "researchCost": 3, "repeatable": true})]),
+            ],
+            json!({}),
+        );
+        let view = ds.overview();
+        let t = |n| id(&ds, model::TECH, n);
+        let r = id(&ds, model::PROJECT, "R");
+        assert_eq!(view.research_cost(t("T")), 120.5);
+        assert_eq!(view.research_cost(t("Neg")), 0.0);
+        assert_eq!(view.research_cost(t("None")), 0.0);
+        assert_eq!(view.research_cost(r), 3.0);
+        assert!(view.is_end_game_tech(t("E")) && !view.is_repeatable(t("E")) && view.repeats(t("E")));
+        assert!(view.is_repeatable(r) && !view.is_end_game_tech(r) && view.repeats(r));
+        assert!(!view.repeats(t("T")));
     }
 }

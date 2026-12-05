@@ -138,7 +138,7 @@ fn write_fixtures() {
     .map(String::from)
     .collect();
     let picks: Vec<Option<EntityId>> = vec![
-        first(model::TECH, &|id| view.record(id).is_some_and(|r| r["endGameTech"] == true)),
+        first(model::TECH, &|id| view.is_end_game_tech(id)),
         first(model::TECH, &|id| view.annotations(id).scenario_specific),
         // (not an alien one: Project_AlienMasterProject unlocks ~1900 ship parts)
         first(model::PROJECT, &|id| {
@@ -146,7 +146,7 @@ fn write_fixtures() {
         }),
         first(model::PROJECT, &|id| view.annotations(id).from_dlc),
         first(model::PROJECT, &|id| view.annotations(id).varies_by_scenario),
-        first(model::PROJECT, &|id| view.record(id).is_some_and(|r| r["repeatable"] == true)),
+        first(model::PROJECT, &|id| view.is_repeatable(id)),
         first(model::PROJECT, &|id| view.annotations(id).faction_always.is_some()),
         first("TIDriveTemplate", &|id| !view.unlocked_by(id).is_empty()),
         first(model::HAB_MODULE, &|id| !view.unlocked_by(id).is_empty()),

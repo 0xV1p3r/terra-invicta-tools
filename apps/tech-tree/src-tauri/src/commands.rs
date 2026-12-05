@@ -242,7 +242,7 @@ pub fn get_tree(b: &Backend, scope: &ScopeArgs, filter: &TreeFilter, layout: Ful
         },
         unfiltered,
     );
-    tree.total_cost = tree.nodes.iter().map(|n| n.cost).filter(|c| *c > 0.0).sum();
+    tree.total_cost = tree.nodes.iter().map(|n| n.cost).sum();
     Ok(tree)
 }
 
@@ -320,14 +320,6 @@ fn required_cost(graph: &ResearchGraph, view: &View<'_>, id: EntityId) -> f64 {
         .research_cost(view)
 }
 
-fn research_cost(view: &View<'_>, id: EntityId) -> f64 {
-    view.record(id).and_then(|r| r.get("researchCost")).and_then(Value::as_f64).unwrap_or(0.0)
-}
-
-fn record_flag(view: &View<'_>, id: EntityId, key: &str) -> bool {
-    view.record(id).and_then(|r| r.get(key)).and_then(Value::as_bool).unwrap_or(false)
-}
-
 /// How [`build_graph`] lays out its graph.
 pub(crate) struct GraphLayout {
     /// One band per category.
@@ -364,7 +356,7 @@ pub(crate) fn build_graph(
             alternative: e.alternative,
         })
         .collect();
-    let costs: Vec<f64> = order.iter().map(|&id| research_cost(view, id)).collect();
+    let costs: Vec<f64> = order.iter().map(|&id| view.research_cost(id)).collect();
     // Band order: category name (matches the frontend's category order).
     let categories: Vec<String> = order.iter().map(|&id| refs::category(view, id).unwrap_or_default()).collect();
     let mut band_names: Vec<String> = if options.bands { categories.clone() } else { Vec::new() };
@@ -427,7 +419,7 @@ fn tree_node(view: &View<'_>, texts: &ti_data::Texts, id: EntityId, column: usiz
         },
         name: view.name(texts, id),
         category: refs::category(view, id).unwrap_or_default(),
-        cost: research_cost(view, id),
+        cost: view.research_cost(id),
         column,
         x,
         y,
@@ -436,8 +428,8 @@ fn tree_node(view: &View<'_>, texts: &ti_data::Texts, id: EntityId, column: usiz
             varies_by_scenario: a.varies_by_scenario,
             dlc: a.from_dlc,
             faction_locked: !a.factions.is_empty(),
-            end_game: record_flag(view, id, "endGameTech"),
-            repeatable: record_flag(view, id, "repeatable"),
+            end_game: view.is_end_game_tech(id),
+            repeatable: view.is_repeatable(id),
             obtainable,
         },
         properties: properties::of(view, id),
@@ -488,10 +480,9 @@ pub fn get_focus(b: &Backend, scope: &ScopeArgs, root: &str) -> CmdResult<TreeGr
         .map(|d| (d.node, d.alternative))
         .collect();
     dependents.sort_by_cached_key(|&(id, _)| {
-        let cost = research_cost(&view, id);
         (
             refs::category(&view, id).unwrap_or_default(),
-            cost.max(0.0) as u64,
+            view.research_cost(id) as u64,
             ds.entity(id).data_name.clone(),
         )
     });
@@ -648,7 +639,7 @@ pub fn get_entity(b: &Backend, scope: &ScopeArgs, key: &str) -> CmdResult<Entity
         references: reference_groups(&view, &texts, id, false, spoilers),
         referenced_by: reference_groups(&view, &texts, id, true, spoilers),
         stats: entity_stats(&view, &texts, id, spoilers),
-        research_cost: is_research.then(|| research_cost(&view, id)),
+        research_cost: is_research.then(|| view.research_cost(id)),
         total_cost: is_research.then(|| required_cost(graph, &view, id)),
         record: record.clone(),
     })
