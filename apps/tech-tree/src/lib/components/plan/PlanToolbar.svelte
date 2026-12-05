@@ -71,15 +71,15 @@
 							: 'text-muted-foreground'}"
 						aria-label="Campaign: {label}"
 					>
-						<span class="flex min-w-0 items-center gap-1.5"
-							><Route class="shrink-0" /><span class="truncate"
-								><span class="font-medium">{label}</span>{#if campaign.active}<span
+						<span class="flex min-w-0 items-center gap-1.5">
+							<Route class="shrink-0" /><span class="truncate">
+								<span class="font-medium">{label}</span>{#if campaign.active}<span
 										class="text-muted-foreground"
 									>
-										{` · ${scopeLabel(campaign.active)}`}</span
-									>{/if}</span
-							></span
-						>
+										{` · ${scopeLabel(campaign.active)}`}
+									</span>{/if}
+							</span>
+						</span>
 						<ChevronDown class="shrink-0 opacity-50" />
 					</Button>
 				{/snippet}
@@ -201,8 +201,10 @@
 					onclick={() => {
 						deleting = null;
 						void campaign.remove(doomed.id);
-					}}>Delete</AlertDialog.Action
+					}}
 				>
+					Delete
+				</AlertDialog.Action>
 			</AlertDialog.Footer>
 		{/if}
 	</AlertDialog.Content>

@@ -19,13 +19,13 @@
 </script>
 
 {#snippet factionName()}
-	<span class="flex min-w-0 items-center gap-1.5"
-		>{#if faction?.icon}<img
+	<span class="flex min-w-0 items-center gap-1.5">
+		{#if faction?.icon}<img
 				src={assetUrl(faction.icon) ?? undefined}
 				alt=""
 				class="size-4 shrink-0 object-contain"
-			/>{/if}<span class="truncate">{faction?.label ?? 'All factions'}</span></span
-	>
+			/>{/if}<span class="truncate">{faction?.label ?? 'All factions'}</span>
+	</span>
 {/snippet}
 
 <Pill aria-label="Data scope">
@@ -38,33 +38,37 @@
 		}}
 	>
 		<Tip text="Scenario: {scenarioLabel}">
-			<Select.Trigger size="sm" class="{trigger} w-44" aria-label="Scenario: {scenarioLabel}"
-				><span class="truncate">{scenarioLabel}</span></Select.Trigger
-			>
+			<Select.Trigger size="sm" class="{trigger} w-44" aria-label="Scenario: {scenarioLabel}">
+				<span class="truncate">{scenarioLabel}</span>
+			</Select.Trigger>
 		</Tip>
 		<Select.Content>
 			<Select.Group>
 				<Select.Item value={all} label="All scenarios">All scenarios</Select.Item>
 				{#each listed as scenario (scenario.name)}
-					<Select.Item value={scenario.name} label={scenario.label}
-						>{scenario.label}{#if scenario.dlc}<Badge
+					<Select.Item value={scenario.name} label={scenario.label}>
+						{scenario.label}{#if scenario.dlc}<Badge
 								variant="secondary"
-								class="px-1 py-0 text-[10px]">DLC</Badge
-							>{/if}</Select.Item
-					>
+								class="px-1 py-0 text-[10px]"
+							>
+								DLC
+							</Badge>{/if}
+					</Select.Item>
 				{/each}
 			</Select.Group>
 			{#if other.length}
 				<Select.Separator />
-				<Select.Group
-					><Select.GroupHeading>Other</Select.GroupHeading>
+				<Select.Group>
+					<Select.GroupHeading>Other</Select.GroupHeading>
 					{#each other as scenario (scenario.name)}
-						<Select.Item value={scenario.name} label={scenario.label}
-							>{scenario.label}{#if scenario.dlc}<Badge
+						<Select.Item value={scenario.name} label={scenario.label}>
+							{scenario.label}{#if scenario.dlc}<Badge
 									variant="secondary"
-									class="px-1 py-0 text-[10px]">DLC</Badge
-								>{/if}</Select.Item
-						>
+									class="px-1 py-0 text-[10px]"
+								>
+									DLC
+								</Badge>{/if}
+						</Select.Item>
 					{/each}
 				</Select.Group>
 			{/if}
@@ -83,22 +87,23 @@
 				size="sm"
 				class="{trigger} w-44"
 				aria-label="Faction: {faction?.label ?? 'All factions'}"
-				>{@render factionName()}</Select.Trigger
 			>
+				{@render factionName()}
+			</Select.Trigger>
 		</Tip>
-		<Select.Content
-			><Select.Group>
+		<Select.Content>
+			<Select.Group>
 				<Select.Item value={all} label="All factions">All factions</Select.Item>
 				{#each app.meta?.factions ?? [] as f (f.name)}
-					<Select.Item value={f.name} label={f.label}
-						>{#if f.icon}<img
+					<Select.Item value={f.name} label={f.label}>
+						{#if f.icon}<img
 								src={assetUrl(f.icon) ?? undefined}
 								alt=""
 								class="size-4 object-contain"
-							/>{/if}{f.label}</Select.Item
-					>
+							/>{/if}{f.label}
+					</Select.Item>
 				{/each}
-			</Select.Group></Select.Content
-		>
+			</Select.Group>
+		</Select.Content>
 	</Select.Root>
 </Pill>

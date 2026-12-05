@@ -23,9 +23,9 @@
 	<Collapsible.Content class="grid gap-3 pt-3 text-sm">
 		<div class="flex items-start justify-between gap-4">
 			<Label for="{id}-large-art" class="grid gap-1 font-normal">
-				<span class="leading-snug font-medium"
-					>Include large artwork (illustrations, portraits, hab modules)</span
-				>
+				<span class="leading-snug font-medium">
+					Include large artwork (illustrations, portraits, hab modules)
+				</span>
 				<span class="text-xs leading-relaxed text-muted-foreground">About 1.5 GB.</span>
 			</Label>
 			<Switch id="{id}-large-art" {disabled} bind:checked={settings.extractLargeArt} />

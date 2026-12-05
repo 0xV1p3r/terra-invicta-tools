@@ -244,9 +244,9 @@
 		<Skeleton class="h-4 w-2/3" />
 	</div>
 {:else if detail && entity && inWiki && entity.spoiler && !settings.wikiSpoilers}
-	<SpoilerChip /><Button class="mt-4" onclick={() => (settings.wikiSpoilers = true)}
-		>Enable spoilers</Button
-	>
+	<SpoilerChip /><Button class="mt-4" onclick={() => (settings.wikiSpoilers = true)}>
+		Enable spoilers
+	</Button>
 {:else if detail && entity}
 	<div class={loading ? 'opacity-60 transition-opacity' : 'transition-opacity'}>
 		<div class="flex items-start gap-3">
@@ -523,8 +523,9 @@
 			{#key entity.key}<Collapsible.Root class="mt-6" open={false}>
 					<Collapsible.Trigger
 						class="group flex items-center gap-1 rounded-sm py-1 {sectionHeading} hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none"
-						><ChevronRight class="size-4 transition-transform group-data-[state=open]:rotate-90" /> Lore</Collapsible.Trigger
 					>
+						<ChevronRight class="size-4 transition-transform group-data-[state=open]:rotate-90" /> Lore
+					</Collapsible.Trigger>
 					<Collapsible.Content class="flex flex-col gap-3 pt-3">
 						{#if !inWiki && imageUrl && !imageFailed}
 							<div class="overflow-hidden rounded-lg border bg-muted/20 p-2">
@@ -561,9 +562,10 @@
 		{#key entity.key}<Collapsible.Root class="mt-6" open={false}>
 				<Collapsible.Trigger
 					class="group flex items-center gap-1 rounded-sm py-1 {sectionHeading} hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none"
-					><ChevronRight class="size-4 transition-transform group-data-[state=open]:rotate-90" /> Technical
-					details</Collapsible.Trigger
 				>
+					<ChevronRight class="size-4 transition-transform group-data-[state=open]:rotate-90" /> Technical
+					details
+				</Collapsible.Trigger>
 				<Collapsible.Content class="flex flex-col gap-3 pt-3 text-sm">
 					<p>Data name: {entity.dataName}</p>
 					<p>Template: {entity.template}</p>
@@ -571,8 +573,10 @@
 						<code class="break-all">{entity.key}</code><Button
 							variant="outline"
 							size="sm"
-							onclick={() => navigator.clipboard.writeText(entity.key)}>Copy key</Button
+							onclick={() => navigator.clipboard.writeText(entity.key)}
 						>
+							Copy key
+						</Button>
 					</div>
 
 					<ReferenceGroups title="Reference fields" groups={detail.references ?? []} technical />
@@ -581,8 +585,8 @@
 						groups={detail.referencedBy ?? []}
 						technical
 					/>
-					<DataTree value={detail.record} /></Collapsible.Content
-				>
+					<DataTree value={detail.record} />
+				</Collapsible.Content>
 			</Collapsible.Root>{/key}
 	</div>
 {/if}

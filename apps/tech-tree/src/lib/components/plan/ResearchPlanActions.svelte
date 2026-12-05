@@ -66,9 +66,9 @@
 <section class="mt-5 grid gap-2" aria-label="Campaign plan">
 	<h3 class="flex items-baseline justify-between gap-2 {sectionHeading}">
 		Campaign plan
-		{#if stepNumber !== undefined}<span class="font-normal text-faint"
-				>Step {stepNumber} of the plan</span
-			>{/if}
+		{#if stepNumber !== undefined}<span class="font-normal text-faint">
+				Step {stepNumber} of the plan
+			</span>{/if}
 	</h3>
 	<div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
 		{#if status && StatusIcon}
@@ -81,18 +81,18 @@
 				{campaign.view.label(status)}
 			</span>
 		{:else if actions.planPending && campaign.loading}
-			<span class="flex items-center gap-1.5 text-muted-foreground"
-				><LoaderCircle class="size-4 shrink-0 animate-spin" /> Loading plan…</span
-			>
+			<span class="flex items-center gap-1.5 text-muted-foreground">
+				<LoaderCircle class="size-4 shrink-0 animate-spin" /> Loading plan…
+			</span>
 		{:else if actions.planPending}
 			<span class="text-muted-foreground">Plan unavailable</span>
 		{:else}
 			<span class="text-muted-foreground">Not part of this campaign's research</span>
 		{/if}
 		{#if actions.goal}
-			<span class="flex items-center gap-1 text-xs text-muted-foreground"
-				><Target class="size-3.5" /> Goal</span
-			>
+			<span class="flex items-center gap-1 text-xs text-muted-foreground">
+				<Target class="size-3.5" /> Goal
+			</span>
 		{/if}
 	</div>
 	{#if status && status !== 'unobtainable' && repeatable}
@@ -109,8 +109,10 @@
 					class="size-8"
 					aria-label="One fewer"
 					disabled={busy || count === 0}
-					onclick={() => setCount(count - 1)}><Minus /></Button
+					onclick={() => setCount(count - 1)}
 				>
+					<Minus />
+				</Button>
 				<span class="w-8 text-center font-semibold tabular-nums" aria-live="polite">{count}</span>
 				<Button
 					variant="outline"
@@ -118,8 +120,10 @@
 					class="size-8"
 					aria-label="One more"
 					disabled={busy || (count === 0 && !actions.canMark)}
-					onclick={() => setCount(count + 1)}><Plus /></Button
+					onclick={() => setCount(count + 1)}
 				>
+					<Plus />
+				</Button>
 			</span>
 		</div>
 	{/if}
@@ -128,9 +132,9 @@
 		{#if status && status !== 'unobtainable'}
 			{#if actions.canUnmark}
 				{#if !repeatable}
-					<Button variant="outline" size="sm" class={action} disabled={busy} onclick={unmark}
-						><Undo2 /> Un-mark</Button
-					>
+					<Button variant="outline" size="sm" class={action} disabled={busy} onclick={unmark}>
+						<Undo2 /> Un-mark
+					</Button>
 				{/if}
 			{:else}
 				{#if !repeatable}
@@ -141,8 +145,9 @@
 						disabled={busy || !actions.canMark}
 						title={status === 'locked' ? 'Some requirement is not marked yet' : undefined}
 						onclick={() => run(() => campaign.markDone(entity.key))}
-						><Check /> Mark researched</Button
 					>
+						<Check /> Mark researched
+					</Button>
 				{/if}
 				{#if actions.canMarkWithPrereqs}
 					<Button
@@ -152,8 +157,9 @@
 						disabled={busy}
 						title="Mark researched with prerequisites: also everything this still needs"
 						onclick={() => run(() => campaign.markDone(entity.key, true))}
-						><CheckCheck /> With prerequisites</Button
 					>
+						<CheckCheck /> With prerequisites
+					</Button>
 				{/if}
 			{/if}
 		{/if}
@@ -163,16 +169,20 @@
 				size="sm"
 				class={action}
 				disabled={busy}
-				onclick={() => run(() => campaign.removeGoal(entity.key))}><X /> Remove goal</Button
+				onclick={() => run(() => campaign.removeGoal(entity.key))}
 			>
+				<X /> Remove goal
+			</Button>
 		{:else if actions.canAddGoal}
 			<Button
 				variant="outline"
 				size="sm"
 				class={action}
 				disabled={busy}
-				onclick={() => run(() => campaign.addGoal(entity.key))}><Target /> Add goal</Button
+				onclick={() => run(() => campaign.addGoal(entity.key))}
 			>
+				<Target /> Add goal
+			</Button>
 		{/if}
 	</div>
 </section>
@@ -198,9 +208,9 @@
 			</ul>
 			<AlertDialog.Footer>
 				<AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
-				<AlertDialog.Action variant="destructive" onclick={confirmUnmark}
-					>Un-mark {keys.length + 1}</AlertDialog.Action
-				>
+				<AlertDialog.Action variant="destructive" onclick={confirmUnmark}>
+					Un-mark {keys.length + 1}
+				</AlertDialog.Action>
 			</AlertDialog.Footer>
 		{/if}
 	</AlertDialog.Content>
