@@ -13,5 +13,6 @@ test-support = []
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+ti-save = { path = "../ti-save" }
 thiserror.workspace = true
 unicode-normalization.workspace = true

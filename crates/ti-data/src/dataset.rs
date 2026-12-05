@@ -81,7 +81,18 @@ impl Variant {
     pub const MAX_PER_ENTITY: usize = u16::MAX as usize;
 }
 
+/// Stable key of an entity, `"<Template>:<dataName>"` (e.g. `TITechTemplate:AdAstra`): how
+/// campaigns and the app refer to entities across datasets.
+pub fn entity_key(template: &str, data_name: &str) -> String {
+    format!("{template}:{data_name}")
+}
+
 impl Entity {
+    /// This entity's [`entity_key`].
+    pub fn key(&self) -> String {
+        entity_key(&self.template, &self.data_name)
+    }
+
     /// True if any variant comes from a DLC folder.
     pub fn has_dlc_variant(&self) -> bool {
         self.variants.iter().any(|v| v.layer != LayerIdx::BASE)

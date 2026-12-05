@@ -232,7 +232,7 @@ impl<'d> CampaignPlan<'d> {
 }
 
 /// A research key of the view's graph, or `None`.
-pub(crate) fn research(view: &View<'_>, key: &str) -> Option<EntityId> {
+fn research(view: &View<'_>, key: &str) -> Option<EntityId> {
     let id = refs::parse_key(view, key).ok()?;
     view.research_graph().contains(id).then_some(id)
 }
@@ -273,7 +273,7 @@ fn resolve(view: &View<'_>, campaign: &Campaign) -> Resolved {
         picks,
         points,
         unlocked,
-        research_speed: save.map_or(1.0, |s| s.research_speed).max(f64::MIN_POSITIVE),
+        research_speed: ti_data::research_speed(save.map(|s| s.research_speed)),
         unknown,
     }
 }
