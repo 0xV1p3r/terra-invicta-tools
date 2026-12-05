@@ -473,8 +473,9 @@ const mockApi: typeof tauriApi = {
 	},
 	getSolarSystem: () => fixture<SolarSystem>('solar-system'),
 	listCampaigns: async () => {
-		const stored = mockCampaigns();
-		return stored.length ? stored.sort((a, b) => b.updated - a.updated) : [await mockSample()];
+		let stored = mockCampaigns();
+		if (!stored) storeMockCampaigns((stored = [await mockSample()]));
+		return stored.sort((a, b) => b.updated - a.updated);
 	},
 	saveCampaign: async (campaign) => {
 		const saved = {
@@ -484,19 +485,33 @@ const mockApi: typeof tauriApi = {
 			updated: Math.floor(Date.now() / 1000)
 		};
 		if (!saved.name) throw 'A campaign needs a name.';
-		storeMockCampaigns([...mockCampaigns().filter((c) => c.id !== saved.id), saved]);
+		storeMockCampaigns([...(mockCampaigns() ?? []).filter((c) => c.id !== saved.id), saved]);
 		return saved;
 	},
 	defaultSaveDir: async () => null,
 	importSave: async () => {
 		throw 'Importing saves is not available in mock mode';
 	},
-	deleteCampaign: async (id) => storeMockCampaigns(mockCampaigns().filter((c) => c.id !== id)),
-	// The sample campaign's recorded plan, whatever the campaign; marked research shows as done.
+	deleteCampaign: async (id) =>
+		storeMockCampaigns((mockCampaigns() ?? []).filter((c) => c.id !== id)),
+	// The sample campaign's recorded plan, whatever the campaign, with the campaign's marks: what
+	// it completed is done and no longer a step, what it un-marked is available again.
 	getPlan: async (_lang, campaign) => {
 		const plan = await fixture<PlanResult>('plan');
-		const done = campaign.completed.map((c): [EntityKey, PlanStatus] => [c.key, 'done']);
-		return { ...plan, status: { ...plan.status, ...Object.fromEntries(done) } };
+		const done = new Set(campaign.completed.map((c) => c.key));
+		const status = Object.fromEntries(
+			Object.entries(plan.status).map(([key, s]): [EntityKey, PlanStatus] => [
+				key,
+				done.has(key) ? 'done' : s === 'done' ? 'available' : s
+			])
+		);
+		for (const key of done) status[key] = 'done';
+		return {
+			...plan,
+			status,
+			steps: plan.steps.filter((s) => !done.has(s.entity.key)),
+			next: plan.next.filter((key) => !done.has(key))
+		};
 	},
 	getPlanGraph: () => fixture<TreeGraph>('plan-graph'),
 	// No planner in mock mode: marking edits `key` alone.
@@ -514,17 +529,19 @@ const mockApi: typeof tauriApi = {
 	})
 };
 
-// Mock campaigns live in localStorage, starting with the fixtures' sample campaign. Plans are the
+// Mock campaigns live in localStorage, seeded once with the fixtures' sample campaign. Plans are the
 // sample's recorded ones (see src-tauri/src/fixtures.rs).
 const MOCK_CAMPAIGNS = 'ti-tech-tree:mock-campaigns';
 
 const mockSample = () => fixture<Campaign>('plan-campaign');
 
-function mockCampaigns(): Campaign[] {
+/** The stored mock campaigns; null before the first list (which stores the sample). */
+function mockCampaigns(): Campaign[] | null {
 	try {
-		return JSON.parse(localStorage.getItem(MOCK_CAMPAIGNS) ?? '[]') as Campaign[];
+		const stored = localStorage.getItem(MOCK_CAMPAIGNS);
+		return stored === null ? null : (JSON.parse(stored) as Campaign[]);
 	} catch {
-		return [];
+		return null;
 	}
 }
 
