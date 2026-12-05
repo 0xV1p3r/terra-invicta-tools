@@ -1,19 +1,34 @@
-// Entity details for the expanded hover card, cached across hovers; dropped when the scope changes.
+// Entity details for the expanded hover card, cached across hovers; dropped when the scope or
+// the game data changes.
 import { api, type EntityDetail, type EntityKey, type ScopeArgs } from '#lib/api.ts';
+import { onDataChanged } from '#lib/data.svelte.ts';
 
 let cacheScope = '';
-/** Bumped on every scope change, so requests from a scope left and re-entered stay stale. */
+/**
+ * Bumped on every scope or data change, so requests from a scope left and re-entered, or from
+ * the old data, stay stale.
+ */
 let generation = 0;
 const cache = new Map<EntityKey, EntityDetail>();
 const pending = new Map<EntityKey, Promise<EntityDetail>>();
+
+function forget() {
+	generation++;
+	cache.clear();
+	pending.clear();
+}
+
+// Same scope, other build: the cached details are the old build's.
+onDataChanged(() => {
+	cacheScope = '';
+	forget();
+});
 
 function scoped(scope: ScopeArgs) {
 	const id = JSON.stringify(scope);
 	if (id !== cacheScope) {
 		cacheScope = id;
-		generation++;
-		cache.clear();
-		pending.clear();
+		forget();
 	}
 	return generation;
 }
