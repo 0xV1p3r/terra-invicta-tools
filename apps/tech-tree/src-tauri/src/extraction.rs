@@ -97,7 +97,8 @@ pub fn inspect_game(dir: &Path) -> CmdResult<GameInfo> {
 /// again for its final reload, so nothing can change the data folder in between.
 ///
 /// Every `AppState` method that swaps the backend takes a `&DataGuard`, which only this type
-/// mints, so a swap without the guard does not compile.
+/// mints, so a swap without the guard does not compile. `AppState` owns the app's extractor
+/// (`AppState::extractor`) and refuses a guard minted by any other.
 #[derive(Clone, Default)]
 pub struct Extractor(Arc<Inner>);
 
@@ -117,6 +118,8 @@ struct Run {
 /// Only `Extractor` can make one (the field is private to this module).
 #[derive(Debug)]
 pub struct DataGuard<'a> {
+    /// The `Inner` of the extractor that minted it (compared, never dereferenced).
+    owner: *const Inner,
     _ops: MutexGuard<'a, ()>,
 }
 
@@ -139,8 +142,14 @@ impl Extractor {
 
     fn lock_ops(&self) -> DataGuard<'_> {
         DataGuard {
+            owner: Arc::as_ptr(&self.0),
             _ops: self.0.ops.lock().unwrap_or_else(|e| e.into_inner()),
         }
+    }
+
+    /// Whether `guard` is this extractor's (a guard of another one proves nothing about this one).
+    pub fn issued(&self, guard: &DataGuard) -> bool {
+        std::ptr::eq(Arc::as_ptr(&self.0), guard.owner)
     }
 
     /// Exclusive use of the data folder for `action` (e.g. "switching builds") while the guard
@@ -397,7 +406,7 @@ mod tests {
     fn data_operations_are_refused_while_an_extraction_runs() {
         let tmp = TempDir::new("ops-refused");
         let (state, _root) = loaded_state(&tmp);
-        let extractor = Extractor::default();
+        let extractor = state.extractor();
 
         let running = extractor.start().unwrap();
         let err = extractor.exclusive("switching builds").unwrap_err().to_string();
@@ -421,7 +430,7 @@ mod tests {
     fn cancel_before_the_work_starts_is_not_lost() {
         let tmp = TempDir::new("cancel-early");
         let (state, _root) = loaded_state(&tmp);
-        let extractor = Extractor::default();
+        let extractor = state.extractor();
         let running = extractor.start().unwrap();
         extractor.cancel();
         // The game folder does not exist: only the cancel check can produce this error.
@@ -435,7 +444,7 @@ mod tests {
     fn the_final_reload_waits_for_a_switch_in_progress() {
         let tmp = TempDir::new("ops-order");
         let (state, root) = loaded_state(&tmp);
-        let extractor = Extractor::default();
+        let extractor = state.extractor();
 
         // A switch holds the guard; an extraction registers meanwhile and reaches its reload.
         let switch = extractor.exclusive("switching builds").unwrap();
@@ -466,7 +475,7 @@ mod tests {
     fn swaps_are_serialised() {
         let tmp = TempDir::new("ops-serial");
         let (state, _root) = loaded_state(&tmp);
-        let extractor = Extractor::default();
+        let extractor = state.extractor();
 
         // A second swap waits for the guard of the first, so the first one's build is loaded
         // before the second one starts.
@@ -485,6 +494,16 @@ mod tests {
         drop(first);
         assert_eq!(rx.recv().unwrap(), "1");
         second.join().unwrap().unwrap();
+        assert_eq!(loaded_build(&state), "2");
+    }
+
+    #[test]
+    fn a_guard_of_another_extractor_is_refused() {
+        let tmp = TempDir::new("ops-foreign");
+        let (state, _root) = loaded_state(&tmp);
+        let other = Extractor::default();
+        let err = state.set_build(&other.exclusive("testing").unwrap(), Some("1".into())).unwrap_err().to_string();
+        assert!(err.contains("another extractor"), "{err}");
         assert_eq!(loaded_build(&state), "2");
     }
 

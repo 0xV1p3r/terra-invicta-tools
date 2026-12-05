@@ -312,8 +312,9 @@ pub fn run() {
         .setup(|app| {
             let config_path = app.path().app_config_dir().ok().map(|dir| dir.join(state::CONFIG_FILE));
             let default_dir = app.path().app_data_dir().ok().map(|dir| dir.join(state::DATA_SUBDIR));
-            app.manage(AppState::load_in_background(Locator::from_env(config_path, default_dir)));
-            app.manage(Extractor::default());
+            let state = AppState::load_in_background(Locator::from_env(config_path, default_dir));
+            app.manage(state.extractor());
+            app.manage(state);
             let campaigns_dir = app.path().app_data_dir().ok().map(|dir| dir.join(campaigns::CAMPAIGNS_SUBDIR));
             app.manage(CampaignStore::new(campaigns_dir));
             Ok(())

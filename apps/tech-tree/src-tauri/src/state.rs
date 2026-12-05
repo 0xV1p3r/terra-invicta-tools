@@ -10,7 +10,7 @@ use ti_data::{DataRoot, Dataset, SearchIndex, Texts};
 
 use crate::dto::DataDirSource;
 use crate::error::{CmdError, CmdResult};
-use crate::extraction::DataGuard;
+use crate::extraction::{DataGuard, Extractor};
 
 /// Environment variable overriding the data directory (the one containing `index.json`).
 pub const DATA_DIR_ENV: &str = "TI_DATA_DIR";
@@ -302,6 +302,8 @@ struct Shared {
     loaded: Condvar,
     /// Serializes reloads.
     reloading: Mutex<()>,
+    /// The extractor whose guard every swap requires.
+    extractor: Extractor,
 }
 
 /// Managed Tauri state: the backend, or why it could not be loaded. Loading runs
@@ -318,7 +320,22 @@ impl AppState {
             current: Mutex::new(None),
             loaded: Condvar::new(),
             reloading: Mutex::new(()),
+            extractor: Extractor::default(),
         }))
+    }
+
+    /// The extractor guarding this state's data folder (managed by the app alongside it).
+    pub fn extractor(&self) -> Extractor {
+        self.0.extractor.clone()
+    }
+
+    /// Refuses a guard minted by another extractor than this state's.
+    fn check(&self, guard: &DataGuard) -> CmdResult<()> {
+        if self.0.extractor.issued(guard) {
+            Ok(())
+        } else {
+            Err(CmdError::msg("Internal error: the data folder guard belongs to another extractor."))
+        }
     }
 
     /// Start locating and loading the data; failures are kept and reported by every command.
@@ -364,7 +381,8 @@ impl AppState {
     }
 
     /// Load another build (`None` = latest) of the current data root and pin it.
-    pub fn set_build(&self, _guard: &DataGuard, build: Option<String>) -> CmdResult<()> {
+    pub fn set_build(&self, guard: &DataGuard, build: Option<String>) -> CmdResult<()> {
+        self.check(guard)?;
         let _reload = self.0.reloading.lock().unwrap_or_else(|e| e.into_inner());
         let current = self
             .backend()
@@ -381,7 +399,8 @@ impl AppState {
     }
 
     /// Load the latest build of another data root and remember the folder (clears a pinned build).
-    pub fn set_data_dir(&self, _guard: &DataGuard, dir: PathBuf) -> CmdResult<()> {
+    pub fn set_data_dir(&self, guard: &DataGuard, dir: PathBuf) -> CmdResult<()> {
+        self.check(guard)?;
         let _reload = self.0.reloading.lock().unwrap_or_else(|e| e.into_inner());
         // Absolute and symlink-free, so the saved folder does not depend on the working directory.
         let dir = dir.canonicalize().unwrap_or(dir);
@@ -421,7 +440,8 @@ impl AppState {
     /// Load build `build` (id or directory) of a data root an extraction just wrote to. It is
     /// pinned unless it is the root's latest build (e.g. the game was rolled back). `TI_DATA_DIR`
     /// overrides the settings anyway, so only the pin is saved for it; any other folder is remembered.
-    pub fn load_extracted(&self, _guard: &DataGuard, dir: PathBuf, build: &str) -> CmdResult<()> {
+    pub fn load_extracted(&self, guard: &DataGuard, dir: PathBuf, build: &str) -> CmdResult<()> {
+        self.check(guard)?;
         let _reload = self.0.reloading.lock().unwrap_or_else(|e| e.into_inner());
         let env = self.0.locator.env.as_deref() == Some(dir.as_path());
         let (dir, source) = if env {
@@ -510,12 +530,6 @@ pub(crate) mod tests {
     use serde_json::json;
 
     use super::*;
-
-    /// The guard of a fresh extractor (leaked: tests only), for the swaps tested here.
-    fn guard() -> DataGuard<'static> {
-        let extractor: &'static crate::extraction::Extractor = Box::leak(Box::default());
-        extractor.exclusive("testing").unwrap()
-    }
 
     /// A fresh directory under the system temp dir, removed on drop.
     pub(crate) struct TempDir(pub(crate) PathBuf);
@@ -648,7 +662,9 @@ pub(crate) mod tests {
         assert!(state.backend().is_err());
         assert_eq!(state.extract_target().unwrap(), default);
         data_root(&default);
-        state.load_extracted(&guard(), default.clone(), "2").unwrap();
+        state
+            .load_extracted(&state.extractor().exclusive("testing").unwrap(), default.clone(), "2")
+            .unwrap();
         assert_eq!(state.backend().unwrap().data_dir, default);
         assert_eq!(DataConfig::load(&config).data_dir, Some(default.clone()));
 
@@ -657,7 +673,9 @@ pub(crate) mod tests {
         assert!(state.backend().is_err());
         assert_eq!(state.extract_target().unwrap(), env);
         data_root(&env);
-        state.load_extracted(&guard(), env.clone(), "2").unwrap();
+        state
+            .load_extracted(&state.extractor().exclusive("testing").unwrap(), env.clone(), "2")
+            .unwrap();
         let b = state.backend().unwrap();
         assert_eq!((b.data_dir.as_path(), b.data_dir_source), (env.as_path(), DataDirSource::Env));
         assert_eq!(DataConfig::load(&config).data_dir, Some(default));
@@ -672,7 +690,9 @@ pub(crate) mod tests {
         let state = AppState::new(locator(None, config.clone()));
 
         // The game was rolled back: build 1 was extracted, the root's latest is still 2.
-        state.load_extracted(&guard(), root.clone(), "1").unwrap();
+        state
+            .load_extracted(&state.extractor().exclusive("testing").unwrap(), root.clone(), "1")
+            .unwrap();
         let b = state.backend().unwrap();
         assert_eq!((b.ds.build_id(), b.pinned_build.as_deref()), ("1", Some("1")));
         let pinned = DataConfig {
@@ -683,7 +703,9 @@ pub(crate) mod tests {
         assert_eq!(DataConfig::load(&config), pinned);
 
         // Extracting the latest build keeps following the latest one.
-        state.load_extracted(&guard(), root.clone(), "2").unwrap();
+        state
+            .load_extracted(&state.extractor().exclusive("testing").unwrap(), root.clone(), "2")
+            .unwrap();
         let b = state.backend().unwrap();
         assert_eq!((b.ds.build_id(), b.pinned_build.as_deref()), ("2", None));
         assert_eq!(
@@ -696,7 +718,9 @@ pub(crate) mod tests {
 
         // TI_DATA_DIR: only the pin is saved.
         let state = AppState::new(locator(Some(root.clone()), config.clone()));
-        state.load_extracted(&guard(), root.clone(), "1").unwrap();
+        state
+            .load_extracted(&state.extractor().exclusive("testing").unwrap(), root.clone(), "1")
+            .unwrap();
         assert_eq!(state.backend().unwrap().data_dir_source, DataDirSource::Env);
         assert_eq!(DataConfig::load(&config), pinned);
     }
@@ -807,7 +831,7 @@ pub(crate) mod tests {
 
         let before = state.backend().unwrap();
         assert_eq!((before.ds.build_id(), before.data_dir_source), ("2", DataDirSource::Env));
-        state.set_build(&guard(), Some("1".into())).unwrap();
+        state.set_build(&state.extractor().exclusive("testing").unwrap(), Some("1".into())).unwrap();
         // A command that started before the switch keeps its backend.
         assert_eq!(before.ds.build_id(), "2");
         let after = state.backend().unwrap();
@@ -826,20 +850,26 @@ pub(crate) mod tests {
             }
         );
 
-        let err = state.set_build(&guard(), Some("9".into())).unwrap_err().to_string();
+        let err = state
+            .set_build(&state.extractor().exclusive("testing").unwrap(), Some("9".into()))
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("\"9\""), "{err}");
         assert_eq!(loaded_build(&state), "1");
 
-        state.set_build(&guard(), None).unwrap();
+        state.set_build(&state.extractor().exclusive("testing").unwrap(), None).unwrap();
         assert_eq!(loaded_build(&state), "2");
         assert_eq!(DataConfig::load(&config), DataConfig::default());
 
-        let err = state.set_data_dir(&guard(), tmp.0.join("empty")).unwrap_err().to_string();
+        let err = state
+            .set_data_dir(&state.extractor().exclusive("testing").unwrap(), tmp.0.join("empty"))
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("has no index.json"), "{err}");
         assert_eq!(state.backend().unwrap().data_dir, first);
 
-        state.set_build(&guard(), Some("1".into())).unwrap();
-        state.set_data_dir(&guard(), second.clone()).unwrap();
+        state.set_build(&state.extractor().exclusive("testing").unwrap(), Some("1".into())).unwrap();
+        state.set_data_dir(&state.extractor().exclusive("testing").unwrap(), second.clone()).unwrap();
         let b = state.backend().unwrap();
         assert_eq!(
             (b.ds.build_id(), b.data_dir.as_path(), b.data_dir_source, b.pinned_build.as_deref()),
@@ -861,8 +891,8 @@ pub(crate) mod tests {
         data_root(&root);
         let state = AppState::load_in_background(locator(None, tmp.0.join("settings.json")));
         assert!(state.backend().is_err());
-        assert!(state.set_build(&guard(), None).is_err());
-        state.set_data_dir(&guard(), root.clone()).unwrap();
+        assert!(state.set_build(&state.extractor().exclusive("testing").unwrap(), None).is_err());
+        state.set_data_dir(&state.extractor().exclusive("testing").unwrap(), root.clone()).unwrap();
         assert_eq!(state.backend().unwrap().data_dir, root);
     }
 
@@ -872,7 +902,7 @@ pub(crate) mod tests {
         let root = tmp.0.join("root");
         data_root(&root);
         let state = AppState::new(locator(None, tmp.0.join("settings.json")));
-        state.set_data_dir(&guard(), root.clone()).unwrap();
+        state.set_data_dir(&state.extractor().exclusive("testing").unwrap(), root.clone()).unwrap();
         // The initial load finishes late, with an error or with other data: both are discarded.
         assert!(!state.publish_initial(Err("late failure".into())));
         assert!(
@@ -893,7 +923,9 @@ pub(crate) mod tests {
         data_root(&root);
         let config = tmp.0.join("settings.json");
         let state = AppState::new(locator(None, config.clone()));
-        state.set_data_dir(&guard(), root.join("b1").join("..")).unwrap();
+        state
+            .set_data_dir(&state.extractor().exclusive("testing").unwrap(), root.join("b1").join(".."))
+            .unwrap();
         assert_eq!(DataConfig::load(&config).data_dir, Some(root.clone()));
         assert_eq!(state.backend().unwrap().data_dir, root);
     }
