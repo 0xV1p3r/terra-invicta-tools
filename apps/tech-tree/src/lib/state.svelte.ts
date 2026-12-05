@@ -1,4 +1,6 @@
-// App-wide UI state shared by all components (Svelte 5 runes).
+// App-wide UI state shared by all components (Svelte 5 runes). Depends on the campaign store
+// (the plan page shows the active campaign's scope), which depends on `#lib/scope.svelte.ts`
+// rather than on this module, so there is no import cycle.
 import type {
 	Direction,
 	EntityKey,
@@ -9,6 +11,8 @@ import type {
 	TechCategory,
 	TreeFilter
 } from '#lib/api.ts';
+import { campaign } from '#lib/campaign.svelte.ts';
+import { chosenScope } from '#lib/scope.svelte.ts';
 
 export type { FullLayout };
 
@@ -30,12 +34,6 @@ export type Page = 'tree' | 'plan' | 'map';
 /** The plan page's canvas: only the research the plan still needs, or the whole tree. */
 export type PlanCanvas = 'path' | 'full';
 
-/** A campaign's scenario and faction, which the plan page shows the data in. */
-export interface PlanScope {
-	scenario: string;
-	faction: string;
-}
-
 /** Templates the solar system map shows (navigating to one opens the map). */
 const MAP_TEMPLATES = ['TISpaceBodyTemplate:', 'TINavigableTemplate:'];
 export const isMapKey = (key: EntityKey) => MAP_TEMPLATES.some((t) => key.startsWith(t));
@@ -53,7 +51,6 @@ interface HistoryEntry {
 const sameView = (a: ViewSpec, b: ViewSpec) => JSON.stringify(a) === JSON.stringify(b);
 const HISTORY_LIMIT = 100;
 
-const STORAGE_KEY = 'ti-tech-tree:scope';
 const PLAN_CANVAS_KEY = 'ti-tech-tree:plan-view';
 
 function loadPlanCanvas(): PlanCanvas {
@@ -63,23 +60,6 @@ function loadPlanCanvas(): PlanCanvas {
 			: 'path';
 	} catch {
 		return 'path';
-	}
-}
-
-function loadScope(): ScopeArgs {
-	const defaults: ScopeArgs = { scenario: null, faction: null, lang: 'en' };
-	try {
-		const raw = typeof localStorage === 'undefined' ? null : localStorage.getItem(STORAGE_KEY);
-		const parsed: unknown = raw ? JSON.parse(raw) : null;
-		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return defaults;
-		const scope = parsed as Record<string, unknown>;
-		return {
-			scenario: typeof scope.scenario === 'string' ? scope.scenario : null,
-			faction: typeof scope.faction === 'string' ? scope.faction : null,
-			lang: typeof scope.lang === 'string' ? scope.lang : 'en'
-		};
-	} catch {
-		return defaults;
 	}
 }
 
@@ -105,17 +85,24 @@ class AppState {
 
 	page = $state<Page>('tree');
 
-	/** Data scope of the tree and map pages: overview by default (all scenarios, no faction). */
-	scope = $state<ScopeArgs>(loadScope());
+	/**
+	 * Data scope of the tree and map pages (the scope bar's, remembered): overview by default
+	 * (all scenarios, no faction). Its language is the settings' one, used on every page.
+	 */
+	get scope(): ScopeArgs {
+		return chosenScope.current;
+	}
 
-	/** The active campaign's scenario and faction (set by the campaign store); null without one. */
-	planScope = $state.raw<PlanScope | null>(null);
+	set scope(scope: ScopeArgs) {
+		chosenScope.current = scope;
+	}
+
 	/** The plan page's canvas (remembered). */
 	planCanvas = $state<PlanCanvas>(loadPlanCanvas());
 
 	/** The plan page with a campaign to show. */
 	get planning(): boolean {
-		return this.page === 'plan' && this.planScope !== null;
+		return this.page === 'plan' && campaign.scope !== null;
 	}
 
 	/**
@@ -123,7 +110,7 @@ class AppState {
 	 * scope bar's. The language is always the one from the settings.
 	 */
 	get dataScope(): ScopeArgs {
-		const plan = this.planning ? this.planScope : null;
+		const plan = this.page === 'plan' ? campaign.scope : null;
 		return plan ? { ...plan, lang: this.scope.lang } : this.scope;
 	}
 
@@ -330,14 +317,3 @@ class AppState {
 }
 
 export const app = new AppState();
-
-$effect.root(() => {
-	$effect(() => {
-		const json = JSON.stringify(app.scope);
-		try {
-			localStorage.setItem(STORAGE_KEY, json);
-		} catch {
-			// Storage unavailable (private mode, quota): scope lasts for the session.
-		}
-	});
-});

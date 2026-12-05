@@ -1,10 +1,9 @@
 // Research planning state: saved campaigns, the active one and its plan (Svelte 5 runes).
 // The backend computes statuses and plans (src-tauri/src/campaigns.rs); this keeps the
 // campaign being edited, saves every change and refetches the plan.
-import { untrack } from 'svelte';
 import { api, type Campaign, type EntityKey, type PlanResult } from '#lib/api.ts';
-import { PlanView, type PlanActions } from '#lib/plan-view.ts';
-import { app } from '#lib/state.svelte.ts';
+import { planInputKey, PlanView, type PlanActions } from '#lib/plan-view.ts';
+import { chosenScope } from '#lib/scope.svelte.ts';
 
 const ACTIVE_KEY = 'ti-tech-tree:campaign';
 
@@ -14,6 +13,12 @@ function loadActive(): string | null {
 	} catch {
 		return null;
 	}
+}
+
+/** A campaign's scenario and faction, which the plan page shows the data in. */
+export interface PlanScope {
+	scenario: string;
+	faction: string;
 }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -44,6 +49,16 @@ class CampaignState {
 
 	get active(): Campaign | null {
 		return this.list?.find((c) => c.id === this.activeId) ?? null;
+	}
+
+	// Strings, so readers of `scope` only rerun when the scope changes, not on every edit.
+	private scenario = $derived(this.active?.scenario ?? null);
+	private faction = $derived(this.active?.faction ?? null);
+
+	/** The active campaign's scenario and faction (null without one): the plan page's data scope. */
+	get scope(): PlanScope | null {
+		const { scenario, faction } = this;
+		return scenario && faction ? { scenario, faction } : null;
 	}
 
 	/** The planner actions on offer for a tech or project (see `PlanView.actions`). */
@@ -100,7 +115,7 @@ class CampaignState {
 
 	/** A new campaign from the game save at `path` (activated). */
 	async importSave(path: string) {
-		const imported = await this.call(() => api.importSave(app.scope.lang, path));
+		const imported = await this.call(() => api.importSave(chosenScope.current.lang, path));
 		const saved = imported && (await this.write(imported));
 		if (saved) this.activate(saved.id);
 		return saved;
@@ -113,7 +128,7 @@ class CampaignState {
 	async updateFromSave(path = this.active?.save?.path) {
 		const c = this.snapshot();
 		if (!c || !path) return null;
-		const imported = await this.call(() => api.importSave(app.scope.lang, path, c));
+		const imported = await this.call(() => api.importSave(chosenScope.current.lang, path, c));
 		return imported && this.write(imported);
 	}
 
@@ -146,7 +161,7 @@ class CampaignState {
 	dependentsLost(key: EntityKey): Promise<EntityKey[] | null> {
 		const c = this.snapshot();
 		return c
-			? this.call(() => api.planDependentsLost(app.scope.lang, c, key))
+			? this.call(() => api.planDependentsLost(chosenScope.current.lang, c, key))
 			: Promise.resolve([]);
 	}
 
@@ -211,7 +226,7 @@ class CampaignState {
 	private async edit(f: (c: Campaign, lang: string) => Promise<Campaign>) {
 		const c = this.snapshot();
 		if (!c) return;
-		const edited = await this.call(() => f(c, app.scope.lang));
+		const edited = await this.call(() => f(c, chosenScope.current.lang));
 		if (edited) await this.write(edited);
 	}
 
@@ -265,35 +280,15 @@ class CampaignState {
 
 export const campaign = new CampaignState();
 
-// The plan depends on the research state and language, not the name or save time.
+// Refetch the plan whenever what it depends on changes (see `planInputKey`).
 let planInput = '';
 $effect.root(() => {
-	// The plan page shows the data in the active campaign's scenario and faction.
 	$effect(() => {
 		const c = campaign.active;
-		const scenario = c?.scenario;
-		const faction = c?.faction;
-		const current = untrack(() => app.planScope);
-		if (current?.scenario === scenario && current?.faction === faction) return;
-		app.planScope = scenario && faction ? { scenario, faction } : null;
-	});
-	$effect(() => {
-		const c = campaign.active;
-		const snapshot = c ? $state.snapshot(c) : null;
-		const lang = app.scope.lang;
-		const input = JSON.stringify(
-			snapshot && [
-				snapshot.id,
-				snapshot.scenario,
-				snapshot.faction,
-				snapshot.completed,
-				snapshot.goals,
-				snapshot.picks,
-				lang
-			]
-		);
+		const lang = chosenScope.current.lang;
+		const input = planInputKey(c, lang);
 		if (input === planInput) return;
 		planInput = input;
-		void campaign.refresh(snapshot, lang);
+		void campaign.refresh(c && $state.snapshot(c), lang);
 	});
 });
