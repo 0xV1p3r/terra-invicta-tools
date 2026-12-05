@@ -127,9 +127,7 @@
 	const ann = $derived(detail?.annotations);
 
 	// Repeatable projects and end-game techs can be completed more than once (planner counts).
-	const repeatable = $derived(
-		detail?.record.repeatable === true || detail?.record.endGameTech === true
-	);
+	const repeatable = $derived(detail?.repeats ?? false);
 	/**
 	 * What is left to research for a goal, from the plan: its steps and those of earlier goals
 	 * (the plan works through goals in order). Other research has no chain of its own in the plan.

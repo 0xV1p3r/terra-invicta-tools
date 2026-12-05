@@ -480,6 +480,9 @@ pub struct EntityDetail {
     pub research_cost: Option<f64>,
     /// Research cost of everything needed, including this (listed prereqs only).
     pub total_cost: Option<f64>,
+    /// Research that can be completed more than once (a repeatable project or an end-game tech):
+    /// the planner counts its completions.
+    pub repeats: bool,
     /// The raw record in use (for a "data" tab).
     #[cfg_attr(test, ts(type = "Record<string, unknown>"))]
     pub record: serde_json::Value,

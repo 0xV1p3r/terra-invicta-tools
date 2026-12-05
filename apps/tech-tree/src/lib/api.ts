@@ -215,6 +215,13 @@ const tauriApi = {
 	planMark: (lang: string, campaign: Campaign, key: EntityKey, withPrereqs = false) =>
 		invoke<Campaign>('plan_mark', { lang, campaign, key, withPrereqs }),
 	/**
+	 * The campaign with `key` completed `count` (at least 1) times: research not completed yet
+	 * needs its requirements completed, and only research that repeats counts more than once.
+	 * Not saved yet.
+	 */
+	planSetCount: (lang: string, campaign: Campaign, key: EntityKey, count: number) =>
+		invoke<Campaign>('plan_set_count', { lang, campaign, key, count }),
+	/**
 	 * The campaign with `key` un-marked, and the completed research that loses a requirement
 	 * through it (worked out on `campaign`) if that is `confirmed`; otherwise, unchanged, what
 	 * would be un-marked with it to confirm. Not saved yet.
@@ -497,6 +504,10 @@ const mockApi: typeof tauriApi = {
 		campaign.completed.some((c) => c.key === key)
 			? campaign
 			: { ...campaign, completed: [...campaign.completed, { key, count: 1 }] },
+	planSetCount: async (_lang, campaign, key, count) => ({
+		...campaign,
+		completed: [...campaign.completed.filter((c) => c.key !== key), { key, count }]
+	}),
 	planUnmark: async (_lang, campaign, key) => ({
 		kind: 'done',
 		campaign: { ...campaign, completed: campaign.completed.filter((c) => c.key !== key) }

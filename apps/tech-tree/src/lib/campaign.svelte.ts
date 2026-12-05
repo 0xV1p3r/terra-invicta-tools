@@ -196,14 +196,14 @@ class CampaignState {
 		return pending;
 	}
 
-	/** Times a repeatable project or end-game tech was completed (0 un-marks it, see `unmark`). */
-	async setCompletions(key: EntityKey, count: number) {
-		if (count < 1) return this.unmark(key);
-		await this.edit(this.activeId, (c) => {
-			c.completed = c.completed.filter((x) => x.key !== key);
-			c.completed.push({ key, count: Math.floor(count) });
-			return c;
-		});
+	/**
+	 * Times a repeatable project or end-game tech was completed (at least 1; `unmark` un-marks).
+	 * The backend refuses research with an unmarked requirement, as for `markDone`.
+	 */
+	setCompletions(key: EntityKey, count: number) {
+		const lang = chosenScope.current.lang;
+		const n = Math.max(1, Math.floor(count));
+		return this.edit(this.activeId, (c) => api.planSetCount(lang, c, key, n));
 	}
 
 	addGoal(key: EntityKey) {

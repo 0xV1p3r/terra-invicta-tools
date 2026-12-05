@@ -59,7 +59,6 @@
 
 	function setCount(next: number) {
 		if (next <= 0) unmark();
-		else if (count === 0) void run(() => campaign.markDone(entity.key));
 		else void run(() => campaign.setCompletions(entity.key, next));
 	}
 </script>
