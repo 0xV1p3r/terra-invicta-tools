@@ -273,13 +273,19 @@ async fn get_plan_graph(state: State<'_, AppState>, lang: String, campaign: Camp
     .await
 }
 
-/// Keys to mark completed for "researched up to here".
+/// The campaign with `key` marked completed (`with_prereqs`: and everything it still needs).
 #[tauri::command]
-async fn plan_up_to(state: State<'_, AppState>, lang: String, campaign: Campaign, key: String) -> CmdResult<Vec<String>> {
-    run_blocking(state, move |b| CampaignPlan::open(b, &lang, &campaign)?.up_to(&key)).await
+async fn plan_mark(state: State<'_, AppState>, lang: String, campaign: Campaign, key: String, with_prereqs: bool) -> CmdResult<Campaign> {
+    run_blocking(state, move |b| CampaignPlan::open(b, &lang, &campaign)?.mark(&key, with_prereqs)).await
 }
 
-/// Completed research that loses a requirement when `key` is un-marked.
+/// The campaign with `key` un-marked, and the completed research that loses a requirement through it.
+#[tauri::command]
+async fn plan_unmark(state: State<'_, AppState>, lang: String, campaign: Campaign, key: String) -> CmdResult<Campaign> {
+    run_blocking(state, move |b| CampaignPlan::open(b, &lang, &campaign)?.unmark(&key)).await
+}
+
+/// Completed research that loses a requirement when `key` is un-marked (for confirming it).
 #[tauri::command]
 async fn plan_dependents_lost(state: State<'_, AppState>, lang: String, campaign: Campaign, key: String) -> CmdResult<Vec<String>> {
     run_blocking(state, move |b| CampaignPlan::open(b, &lang, &campaign)?.dependents_lost(&key)).await
@@ -346,7 +352,8 @@ pub fn run() {
             delete_campaign,
             get_plan,
             get_plan_graph,
-            plan_up_to,
+            plan_mark,
+            plan_unmark,
             plan_dependents_lost,
             default_save_dir,
             import_save

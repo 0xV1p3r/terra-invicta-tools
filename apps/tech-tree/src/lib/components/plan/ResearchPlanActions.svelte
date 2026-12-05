@@ -37,21 +37,18 @@
 		unobtainable: { label: "Can't be researched in this scenario and faction", icon: Ban }
 	};
 
-	const status = $derived(campaign.status(entity.key));
+	const actions = $derived(campaign.actionsFor(entity.key));
+	const status = $derived(actions.status);
 	const info = $derived(status ? STATUS[status] : null);
 	const stepIndex = $derived(campaign.stepIndex.get(entity.key));
 	const count = $derived(campaign.completions(entity.key));
-	const goal = $derived(campaign.isGoal(entity.key));
-	/** The campaign's plan hasn't arrived yet, so the status is not known. */
-	const planPending = $derived(campaign.active !== null && campaign.plan === null);
-	/** Every requirement is marked, so marking it alone keeps the campaign consistent. */
-	const markable = $derived(
-		campaign.planCurrent && (status === 'available' || status === 'notUnlocked')
-	);
 	/** Same size as the detail panel's tree actions above, which share this 2-column grid. */
 	const action = 'h-8 w-full';
 	let busy = $state(false);
-	/** Completed research that un-marking would leave without a requirement (awaiting confirmation). */
+	/**
+	 * Completed research that un-marking would leave without a requirement (awaiting
+	 * confirmation; a preview: the backend works it out again when un-marking).
+	 */
 	let lost = $state.raw<EntityKey[] | null>(null);
 
 	async function run(action: () => Promise<unknown>) {
@@ -69,13 +66,13 @@
 			const dependents = await campaign.dependentsLost(entity.key);
 			if (!dependents) return;
 			if (dependents.length) lost = dependents;
-			else await campaign.unmark([entity.key]);
+			else await campaign.unmark(entity.key);
 		});
 	}
 
-	function confirmUnmark(keys: EntityKey[]) {
+	function confirmUnmark() {
 		lost = null;
-		void run(() => campaign.unmark([entity.key, ...keys]));
+		void run(() => campaign.unmark(entity.key));
 	}
 
 	function setCount(next: number) {
@@ -102,16 +99,16 @@
 				/>
 				{info.label}
 			</span>
-		{:else if planPending && campaign.loading}
+		{:else if actions.planPending && campaign.loading}
 			<span class="flex items-center gap-1.5 text-muted-foreground"
 				><LoaderCircle class="size-4 shrink-0 animate-spin" /> Loading plan…</span
 			>
-		{:else if planPending}
+		{:else if actions.planPending}
 			<span class="text-muted-foreground">Plan unavailable</span>
 		{:else}
 			<span class="text-muted-foreground">Not part of this campaign's research</span>
 		{/if}
-		{#if goal}
+		{#if actions.goal}
 			<span class="flex items-center gap-1 text-xs text-muted-foreground"
 				><Target class="size-3.5" /> Goal</span
 			>
@@ -139,7 +136,7 @@
 					size="icon"
 					class="size-8"
 					aria-label="One more"
-					disabled={busy || (count === 0 && !markable)}
+					disabled={busy || (count === 0 && !actions.canMark)}
 					onclick={() => setCount(count + 1)}><Plus /></Button
 				>
 			</span>
@@ -148,7 +145,7 @@
 	<!-- Same grid and buttons as the actions above; an odd last button takes the whole row. -->
 	<div class="grid grid-cols-2 gap-2 [&>*:last-child:nth-child(odd)]:col-span-2">
 		{#if status && status !== 'unobtainable'}
-			{#if status === 'done'}
+			{#if actions.canUnmark}
 				{#if !repeatable}
 					<Button variant="outline" size="sm" class={action} disabled={busy} onclick={unmark}
 						><Undo2 /> Un-mark</Button
@@ -160,13 +157,13 @@
 						variant="outline"
 						size="sm"
 						class={action}
-						disabled={busy || !markable}
+						disabled={busy || !actions.canMark}
 						title={status === 'locked' ? 'Some requirement is not marked yet' : undefined}
 						onclick={() => run(() => campaign.markDone(entity.key))}
 						><Check /> Mark researched</Button
 					>
 				{/if}
-				{#if status === 'locked'}
+				{#if actions.canMarkWithPrereqs}
 					<Button
 						variant="outline"
 						size="sm"
@@ -179,7 +176,7 @@
 				{/if}
 			{/if}
 		{/if}
-		{#if goal}
+		{#if actions.goal}
 			<Button
 				variant="outline"
 				size="sm"
@@ -187,7 +184,7 @@
 				disabled={busy}
 				onclick={() => run(() => campaign.removeGoal(entity.key))}><X /> Remove goal</Button
 			>
-		{:else if status === 'available' || status === 'notUnlocked' || status === 'locked'}
+		{:else if actions.canAddGoal}
 			<Button
 				variant="outline"
 				size="sm"
@@ -220,7 +217,7 @@
 			</ul>
 			<AlertDialog.Footer>
 				<AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
-				<AlertDialog.Action variant="destructive" onclick={() => confirmUnmark(keys)}
+				<AlertDialog.Action variant="destructive" onclick={confirmUnmark}
 					>Un-mark {keys.length + 1}</AlertDialog.Action
 				>
 			</AlertDialog.Footer>

@@ -22,6 +22,21 @@ function loadActive(): string | null {
 	}
 }
 
+/** What the planner controls (tree menu, detail panel) offer for one tech or project. */
+export interface PlanActions {
+	/** Its status in the active campaign (undefined: no campaign, no plan yet, or not research of it). */
+	status: PlanStatus | undefined;
+	/** The campaign's plan hasn't arrived yet, so the status is not known. */
+	planPending: boolean;
+	goal: boolean;
+	/** Every requirement is marked (as of a current plan), so it can be marked alone. */
+	canMark: boolean;
+	/** Some requirement is not marked: it can be marked with everything it still needs. */
+	canMarkWithPrereqs: boolean;
+	canUnmark: boolean;
+	canAddGoal: boolean;
+}
+
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 class CampaignState {
@@ -63,6 +78,21 @@ class CampaignState {
 	step(key: EntityKey): PlanStep | undefined {
 		const i = this.stepIndex.get(key);
 		return i === undefined ? undefined : this.plan?.steps[i];
+	}
+
+	actionsFor(key: EntityKey): PlanActions {
+		const status = this.status(key);
+		const goal = this.isGoal(key);
+		const open = status === 'available' || status === 'notUnlocked';
+		return {
+			status,
+			planPending: this.active !== null && this.plan === null,
+			goal,
+			canMark: this.planCurrent && open,
+			canMarkWithPrereqs: status === 'locked',
+			canUnmark: status === 'done',
+			canAddGoal: !goal && (open || status === 'locked')
+		};
 	}
 
 	completions(key: EntityKey): number {
@@ -156,18 +186,15 @@ class CampaignState {
 
 	// ---- edits of the active campaign (each one is saved) ----
 
-	/** Mark `key` completed; `upTo` also marks everything it still needs. */
-	async markDone(key: EntityKey, upTo = false) {
-		const c = this.snapshot();
-		if (!c) return;
-		const keys = upTo ? await this.call(() => api.planUpTo(app.scope.lang, c, key)) : [key];
-		if (!keys) return;
-		const have = new Set(c.completed.map((x) => x.key));
-		c.completed.push(...keys.filter((k) => !have.has(k)).map((k) => ({ key: k, count: 1 })));
-		await this.write(c);
+	/**
+	 * Mark `key` completed; `withPrereqs` also marks everything it still needs. The backend
+	 * refuses research with an unmarked requirement otherwise.
+	 */
+	markDone(key: EntityKey, withPrereqs = false) {
+		return this.edit((c, lang) => api.planMark(lang, c, key, withPrereqs));
 	}
 
-	/** Completed research that would lose a requirement if `key` were un-marked. */
+	/** What `unmark(key)` would un-mark besides `key` (to confirm it; it may change before). */
 	dependentsLost(key: EntityKey): Promise<EntityKey[] | null> {
 		const c = this.snapshot();
 		return c
@@ -175,21 +202,21 @@ class CampaignState {
 			: Promise.resolve([]);
 	}
 
-	/** Un-mark completed research (pass `key` plus `dependentsLost(key)` to keep the state consistent). */
-	async unmark(keys: EntityKey[]) {
-		const c = this.snapshot();
-		if (!c) return;
-		const drop = new Set(keys);
-		c.completed = c.completed.filter((x) => !drop.has(x.key));
-		await this.write(c);
+	/**
+	 * Un-mark `key` and the completed research that loses a requirement through it, worked out
+	 * on the campaign as it is when this runs.
+	 */
+	unmark(key: EntityKey) {
+		return this.edit((c, lang) => api.planUnmark(lang, c, key));
 	}
 
-	/** Times a repeatable project or end-game tech was completed (0 un-marks it). */
+	/** Times a repeatable project or end-game tech was completed (0 un-marks it, see `unmark`). */
 	async setCompletions(key: EntityKey, count: number) {
+		if (count < 1) return this.unmark(key);
 		const c = this.snapshot();
 		if (!c) return;
 		c.completed = c.completed.filter((x) => x.key !== key);
-		if (count > 0) c.completed.push({ key, count: Math.floor(count) });
+		c.completed.push({ key, count: Math.floor(count) });
 		await this.write(c);
 	}
 
@@ -230,6 +257,14 @@ class CampaignState {
 	private snapshot(): Campaign | null {
 		const c = this.active;
 		return c ? $state.snapshot(c) : null;
+	}
+
+	/** Save the active campaign as the backend edits it. */
+	private async edit(f: (c: Campaign, lang: string) => Promise<Campaign>) {
+		const c = this.snapshot();
+		if (!c) return;
+		const edited = await this.call(() => f(c, app.scope.lang));
+		if (edited) await this.write(edited);
 	}
 
 	private async call<T>(f: () => Promise<T>): Promise<T | null> {
