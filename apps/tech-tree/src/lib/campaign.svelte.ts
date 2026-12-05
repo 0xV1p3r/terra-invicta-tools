@@ -39,6 +39,8 @@ class CampaignState {
 	activeId = $state<string | null>(loadActive());
 	/** Plan of the active campaign; stays on screen while a newer one loads. */
 	plan = $state.raw<PlanResult | null>(null);
+	/** `planInput` the plan was computed for. */
+	private planKey = $state<string | null>(null);
 	loading = $state(false);
 	error = $state<string | null>(null);
 
@@ -49,11 +51,12 @@ class CampaignState {
 	view = $derived(new PlanView(this.plan, this.active));
 
 	/**
-	 * The plan matches the campaign as it is now: shown plans stay up while a newer one loads, so
-	 * their statuses may predate the latest edit (e.g. a requirement just un-marked).
+	 * The plan matches the campaign as it is now: shown plans stay up while a newer one loads (or
+	 * after loading it failed), so their statuses may predate the latest edit (e.g. a requirement
+	 * just un-marked). Current only when computed for the present `planInput`.
 	 */
 	get planCurrent(): boolean {
-		return this.plan !== null && !this.loading;
+		return this.plan !== null && this.planKey === this.planInput;
 	}
 
 	get active(): Campaign | null {
@@ -97,6 +100,7 @@ class CampaignState {
 	activate(id: string | null) {
 		this.activeId = id;
 		this.plan = null;
+		this.planKey = null;
 		try {
 			if (id) localStorage.setItem(ACTIVE_KEY, id);
 			else localStorage.removeItem(ACTIVE_KEY);
@@ -288,11 +292,14 @@ class CampaignState {
 
 	private planToken = 0;
 
-	/** Refetch the plan of the active campaign (called by the effect below, on `planInput` changes). */
-	async refresh(c: Campaign | null, lang: string) {
+	/**
+	 * Refetch the plan of the active campaign (called by the effect below, on `planInput` changes,
+	 * with the `key` it changed to).
+	 */
+	async refresh(c: Campaign | null, lang: string, key: string) {
 		const token = ++this.planToken;
 		if (!c || !c.id) {
-			if (!c) this.plan = null;
+			if (!c) this.plan = this.planKey = null;
 			return;
 		}
 		this.loading = true;
@@ -300,6 +307,7 @@ class CampaignState {
 			const plan = await api.getPlan(lang, c);
 			if (token === this.planToken) {
 				this.plan = plan;
+				this.planKey = key;
 				this.error = null;
 			}
 		} catch (e) {
@@ -321,6 +329,6 @@ $effect.root(() => {
 		if (input === planInput) return;
 		planInput = input;
 		const c = campaign.active;
-		void campaign.refresh(c && $state.snapshot(c), chosenScope.current.lang);
+		void campaign.refresh(c && $state.snapshot(c), chosenScope.current.lang, input);
 	});
 });

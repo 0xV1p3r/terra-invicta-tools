@@ -173,9 +173,12 @@
 		void switchData(() => extraction.resume()).catch(() => {});
 	});
 
-	/** Extract the game data; once the backend has loaded the new build, show it. */
+	/**
+	 * Extract the game data; once the backend has loaded the new build, show it. A cancelled or
+	 * failed extraction (null) leaves the data and the view as they were.
+	 */
 	function extract(args: ExtractArgs) {
-		return switchData(() => extraction.run(args));
+		return switchData(async () => (await extraction.run(args)) !== null);
 	}
 </script>
 
