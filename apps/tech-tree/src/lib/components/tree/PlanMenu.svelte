@@ -111,7 +111,7 @@
 						<Undo2 /> Un-mark
 					</DropdownMenu.Item>
 				{:else if status === 'unobtainable'}
-					<DropdownMenu.Item disabled>Not obtainable in this campaign</DropdownMenu.Item>
+					<DropdownMenu.Item disabled>{campaign.view.label(status)}</DropdownMenu.Item>
 				{:else}
 					<!-- Like the detail panel: research with unmarked requirements is marked with them. -->
 					<DropdownMenu.Item disabled={!actions?.canMark} onSelect={() => campaign.markDone(key)}>

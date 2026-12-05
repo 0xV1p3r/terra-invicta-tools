@@ -28,7 +28,7 @@ export type CanvasView = ViewSpec | { kind: 'path' };
 export type Page = 'tree' | 'plan' | 'map';
 
 /** The plan page's canvas: only the research the plan still needs, or the whole tree. */
-export type PlanView = 'path' | 'full';
+export type PlanCanvas = 'path' | 'full';
 
 /** A campaign's scenario and faction, which the plan page shows the data in. */
 export interface PlanScope {
@@ -44,7 +44,7 @@ export const isMapKey = (key: EntityKey) => MAP_TEMPLATES.some((t) => key.starts
 interface HistoryEntry {
 	page: Page;
 	view: ViewSpec;
-	planView: PlanView;
+	planCanvas: PlanCanvas;
 	selected: EntityKey | null;
 	/** The selection was a node of the tree, so restoring it centers on it again. */
 	inTree: boolean;
@@ -54,11 +54,11 @@ const sameView = (a: ViewSpec, b: ViewSpec) => JSON.stringify(a) === JSON.string
 const HISTORY_LIMIT = 100;
 
 const STORAGE_KEY = 'ti-tech-tree:scope';
-const PLAN_VIEW_KEY = 'ti-tech-tree:plan-view';
+const PLAN_CANVAS_KEY = 'ti-tech-tree:plan-view';
 
-function loadPlanView(): PlanView {
+function loadPlanCanvas(): PlanCanvas {
 	try {
-		return typeof localStorage !== 'undefined' && localStorage.getItem(PLAN_VIEW_KEY) === 'full'
+		return typeof localStorage !== 'undefined' && localStorage.getItem(PLAN_CANVAS_KEY) === 'full'
 			? 'full'
 			: 'path';
 	} catch {
@@ -111,7 +111,7 @@ class AppState {
 	/** The active campaign's scenario and faction (set by the campaign store); null without one. */
 	planScope = $state.raw<PlanScope | null>(null);
 	/** The plan page's canvas (remembered). */
-	planView = $state<PlanView>(loadPlanView());
+	planCanvas = $state<PlanCanvas>(loadPlanCanvas());
 
 	/** The plan page with a campaign to show. */
 	get planning(): boolean {
@@ -130,14 +130,16 @@ class AppState {
 	/** What the tree canvas shows on the current page. */
 	get canvasView(): CanvasView {
 		if (this.page !== 'plan') return this.view;
-		return this.planView === 'path' ? { kind: 'path' } : { kind: 'full', layout: this.fullLayout };
+		return this.planCanvas === 'path'
+			? { kind: 'path' }
+			: { kind: 'full', layout: this.fullLayout };
 	}
 
 	/** Switch the plan page's canvas (not a history step). */
-	setPlanView(view: PlanView) {
-		this.planView = view;
+	setPlanCanvas(view: PlanCanvas) {
+		this.planCanvas = view;
 		try {
-			localStorage.setItem(PLAN_VIEW_KEY, view);
+			localStorage.setItem(PLAN_CANVAS_KEY, view);
 		} catch {
 			// Storage unavailable: the choice lasts for the session.
 		}
@@ -229,7 +231,7 @@ class AppState {
 		return {
 			page: this.page,
 			view: $state.snapshot(this.view),
-			planView: this.planView,
+			planCanvas: this.planCanvas,
 			selected,
 			inTree: selected !== null && this.treeKeys.has(selected)
 		};
@@ -251,10 +253,10 @@ class AppState {
 	 * History navigation: back to the page, select the entity again and center on it (the tree on
 	 * the view's root when it wasn't a node).
 	 */
-	private restore({ page, view, planView, selected, inTree }: HistoryEntry) {
+	private restore({ page, view, planCanvas, selected, inTree }: HistoryEntry) {
 		this.page = page;
 		this.setView(view);
-		if (page === 'plan') this.setPlanView(planView);
+		if (page === 'plan') this.setPlanCanvas(planCanvas);
 		this.selected = selected;
 		if (selected) this.panelOpen = true;
 		const shown = this.canvasView;
@@ -295,7 +297,7 @@ class AppState {
 		// The plan page keeps research on its own canvas: the whole tree when it isn't on the path.
 		if (research && this.planning) {
 			if (ref.key !== this.selected) this.record();
-			if (this.planView === 'path' && !this.treeKeys.has(ref.key)) this.setPlanView('full');
+			if (this.planCanvas === 'path' && !this.treeKeys.has(ref.key)) this.setPlanCanvas('full');
 			this.selected = ref.key;
 			this.focus = ref.key;
 			return;

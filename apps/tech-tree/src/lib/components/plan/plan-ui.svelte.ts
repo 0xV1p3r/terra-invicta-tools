@@ -1,6 +1,21 @@
 // UI state of the research planner shared by the plan toolbar, the plan panel and the
 // detail panel (Svelte 5 runes). Campaign data itself lives in `#lib/campaign.svelte.ts`.
-import type { EntityKey, EntityKind } from '#lib/api.ts';
+import Ban from '@lucide/svelte/icons/ban';
+import Circle from '@lucide/svelte/icons/circle';
+import CircleCheck from '@lucide/svelte/icons/circle-check';
+import Hourglass from '@lucide/svelte/icons/hourglass';
+import Lock from '@lucide/svelte/icons/lock';
+import type { Component } from 'svelte';
+import type { PlanStatus } from '#lib/api.ts';
+
+/** Icon of each plan status (its words: `campaign.view.label`). `available` is drawn filled. */
+export const STATUS_ICONS: Record<PlanStatus, Component> = {
+	done: CircleCheck,
+	available: Circle,
+	notUnlocked: Hourglass,
+	locked: Lock,
+	unobtainable: Ban
+};
 
 const PANEL_KEY = 'ti-tech-tree:plan-panel';
 
@@ -29,8 +44,3 @@ class PlanUi {
 }
 
 export const planUi = new PlanUi();
-
-/** Kind of a research key, for navigation when only the key is known (e.g. a finished goal). */
-export function researchKind(key: EntityKey): EntityKind {
-	return key.startsWith('TIProjectTemplate:') ? 'project' : 'tech';
-}

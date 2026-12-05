@@ -151,7 +151,7 @@
 	{/if}
 </Pill>
 
-{#if campaign.active && app.planView === 'full'}
+{#if campaign.active && app.planCanvas === 'full'}
 	<Pill aria-label="Campaign progress">
 		<ToggleGroup.Root
 			type="multiple"

@@ -134,21 +134,9 @@
 	 * What is left to research for a goal, from the plan: its steps and those of earlier goals
 	 * (the plan works through goals in order). Other research has no chain of its own in the plan.
 	 */
-	const remaining = $derived.by(() => {
-		if (!entity || inWiki || !app.planning || !campaign.isGoal(entity.key)) return null;
-		if (campaign.status(entity.key) === 'done') return { cost: 0, withEarlier: false };
-		const index = campaign.stepIndex.get(entity.key);
-		const plan = campaign.plan;
-		if (index === undefined || !plan) return null;
-		const steps = plan.steps.slice(0, index + 1);
-		const goals = campaign.active?.goals ?? [];
-		return {
-			cost: steps.reduce((sum, s) => sum + s.cost, 0),
-			withEarlier: goals
-				.slice(0, goals.indexOf(entity.key))
-				.some((g) => campaign.status(g) === 'available' || campaign.status(g) === 'locked')
-		};
-	});
+	const remaining = $derived.by(() =>
+		entity && !inWiki && app.planning ? campaign.view.goalRemaining(entity.key) : null
+	);
 
 	// Shown in Requirements, Unlocks, Unlocked by or Effects: References leave these out.
 	const shownElsewhere = $derived(

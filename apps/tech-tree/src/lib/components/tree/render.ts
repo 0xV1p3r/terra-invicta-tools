@@ -3,8 +3,8 @@
 // costs about the same whether 30 or 900 cards are visible.
 import type { EntityKey, TechCategory } from '#lib/api.ts';
 import { CATEGORIES } from '#lib/categories.ts';
+import type { PlanView } from '#lib/plan-view.ts';
 import type { Camera, Rect } from './camera';
-import type { PlanMarks } from './plan-marks';
 import {
 	importanceOf,
 	JUNCTION_RADIUS,
@@ -73,6 +73,13 @@ export function readTheme(el: Element): Theme {
 /** Category color of a card for small marks and text. */
 const accent = (theme: Theme, n: SceneNode) => theme.categories[n.item.category] ?? n.color;
 
+/**
+ * What the renderer reads of the plan: completed research (faded, with a check), research
+ * that can be researched now (ringed; `notUnlocked` research is not, see `PlanView.available`),
+ * step numbers and goals.
+ */
+export type CampaignMarks = Pick<PlanView, 'done' | 'available' | 'stepNumber' | 'isGoal'>;
+
 export interface RenderState {
 	selected: EntityKey | null;
 	hovered: EntityKey | null;
@@ -83,7 +90,7 @@ export interface RenderState {
 	/** Flag glyphs as Path2D (24×24 box), by flag key (plus `plan:check` and `plan:goal`). */
 	glyphs: Map<string, Path2D>;
 	/** The active campaign's statuses, steps and goals; null = no campaign (no marks). */
-	plan: PlanMarks | null;
+	plan: CampaignMarks | null;
 	/** Filter matches in highlight mode (others are dimmed); null = no highlighting. */
 	matches: ReadonlySet<EntityKey> | null;
 	/** Draw the far-out overview (category blocks) below `OVERVIEW_ZOOM`. */
@@ -486,7 +493,7 @@ function ringMatches(
 function ringAvailable(
 	ctx: CanvasRenderingContext2D,
 	visible: SceneNode[],
-	plan: PlanMarks,
+	plan: CampaignMarks,
 	theme: Theme,
 	w: number,
 	h: number,
@@ -554,8 +561,9 @@ function drawPlanMarks(
 	const border = Math.max(1, 0.12 * r);
 	for (const n of visible) {
 		const done = plan.done.has(n.key);
-		const step = done ? undefined : plan.steps.get(n.key);
-		const goal = plan.goals.has(n.key);
+		const number = done ? undefined : plan.stepNumber(n.key);
+		const step = number === undefined ? undefined : String(number);
+		const goal = plan.isGoal(n.key);
 		if (!done && step === undefined && !goal) continue;
 		ctx.globalAlpha = unrelated(n) ? DIM_CONTENT : 1;
 		let right = n.x + scene.width - 0.6 * r;

@@ -2,46 +2,29 @@
 	// The detail panel's planner controls for a tech or project of the active campaign: its status,
 	// marking it researched (alone or with what it still needs), un-marking, goals, and for
 	// repeatable projects and end-game techs how often it was completed.
-	import Ban from '@lucide/svelte/icons/ban';
 	import Check from '@lucide/svelte/icons/check';
 	import CheckCheck from '@lucide/svelte/icons/check-check';
-	import Circle from '@lucide/svelte/icons/circle';
-	import CircleCheck from '@lucide/svelte/icons/circle-check';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
-	import Lock from '@lucide/svelte/icons/lock';
 	import Minus from '@lucide/svelte/icons/minus';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Target from '@lucide/svelte/icons/target';
 	import Undo2 from '@lucide/svelte/icons/undo-2';
 	import X from '@lucide/svelte/icons/x';
-	import Hourglass from '@lucide/svelte/icons/hourglass';
-	import type { Component } from 'svelte';
-	import type { EntityKey, EntityRef, PlanStatus } from '#lib/api.ts';
+	import type { EntityKey, EntityRef } from '#lib/api.ts';
 	import { campaign } from '#lib/campaign.svelte.ts';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { readableKey } from '#lib/format.ts';
 	import { sectionHeading } from '#lib/components/styles.ts';
+	import { STATUS_ICONS } from './plan-ui.svelte.ts';
 
 	let { entity, repeatable = false }: { entity: EntityRef; repeatable?: boolean } = $props();
 
-	const STATUS: Record<PlanStatus, { label: string; icon: Component }> = {
-		done: { label: 'Researched', icon: CircleCheck },
-		available: { label: 'Available now', icon: Circle },
-		notUnlocked: {
-			label:
-				'Prerequisites met, but the save has not unlocked it yet (unlock roll or other condition)',
-			icon: Hourglass
-		},
-		locked: { label: 'Needs research not marked yet', icon: Lock },
-		unobtainable: { label: "Can't be researched in this scenario and faction", icon: Ban }
-	};
-
 	const actions = $derived(campaign.actionsFor(entity.key));
 	const status = $derived(actions.status);
-	const info = $derived(status ? STATUS[status] : null);
-	const stepIndex = $derived(campaign.stepIndex.get(entity.key));
-	const count = $derived(campaign.completions(entity.key));
+	const StatusIcon = $derived(status ? STATUS_ICONS[status] : null);
+	const stepNumber = $derived(campaign.view.stepNumber(entity.key));
+	const count = $derived(campaign.view.completions(entity.key));
 	/** Same size as the detail panel's tree actions above, which share this 2-column grid. */
 	const action = 'h-8 w-full';
 	let busy = $state(false);
@@ -85,19 +68,19 @@
 <section class="mt-5 grid gap-2" aria-label="Campaign plan">
 	<h3 class="flex items-baseline justify-between gap-2 {sectionHeading}">
 		Campaign plan
-		{#if stepIndex !== undefined}<span class="font-normal text-faint"
-				>Step {stepIndex + 1} of the plan</span
+		{#if stepNumber !== undefined}<span class="font-normal text-faint"
+				>Step {stepNumber} of the plan</span
 			>{/if}
 	</h3>
 	<div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-		{#if info}
+		{#if status && StatusIcon}
 			<span class="flex items-center gap-1.5 font-medium">
-				<info.icon
+				<StatusIcon
 					class="size-4 shrink-0 {status === 'available'
 						? 'fill-current'
 						: 'text-muted-foreground'}"
 				/>
-				{info.label}
+				{campaign.view.label(status)}
 			</span>
 		{:else if actions.planPending && campaign.loading}
 			<span class="flex items-center gap-1.5 text-muted-foreground"

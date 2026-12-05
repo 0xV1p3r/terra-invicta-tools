@@ -1,5 +1,5 @@
 // Node flag metadata: labels and lucide icons for DOM use, plus the same glyphs as SVG
-// path data (24×24 viewBox, stroked) for the canvas renderer.
+// path data (24×24 viewBox, stroked) for the canvas renderer, and the campaign marks' glyphs.
 // Glyph paths from Lucide (https://lucide.dev), ISC license.
 import type { Component } from 'svelte';
 import Ban from '@lucide/svelte/icons/ban';
@@ -82,3 +82,8 @@ export const FLAGS: FlagInfo[] = [
 export function activeFlags(flags: NodeFlags): FlagInfo[] {
 	return FLAGS.filter((f) => flags[f.key] !== !!f.inverted);
 }
+
+/** Campaign mark glyphs for the canvas (24×24 viewBox, stroked): Lucide `check` and `target`. */
+export const CHECK_GLYPH = 'M20 6 9 17l-5-5';
+export const GOAL_GLYPH =
+	'M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0M6 12a6 6 0 1 0 12 0a6 6 0 1 0-12 0M10 12a2 2 0 1 0 4 0a2 2 0 1 0-4 0';

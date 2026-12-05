@@ -6,7 +6,7 @@
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
-	import { app, type FullLayout, type PlanView, type ViewKind } from '#lib/state.svelte.ts';
+	import { app, type FullLayout, type PlanCanvas, type ViewKind } from '#lib/state.svelte.ts';
 	import Pill, { pillIcon, pillToggle, segmented } from '#lib/components/toolbar/Pill.svelte';
 	import PillDivider from '#lib/components/toolbar/PillDivider.svelte';
 	import PageSwitch from '#lib/components/toolbar/PageSwitch.svelte';
@@ -68,7 +68,7 @@
 		{ value: 'both', label: 'Both', title: 'Requirements and unlocks' }
 	];
 
-	const PLAN_VIEWS: { value: PlanView; label: string; title: string }[] = [
+	const PLAN_CANVASES: { value: PlanCanvas; label: string; title: string }[] = [
 		{
 			value: 'path',
 			label: 'Path',
@@ -183,11 +183,11 @@
 			size="sm"
 			spacing={0.5}
 			class={segmented}
-			value={app.planView}
-			onValueChange={(v) => v && app.setPlanView(v as PlanView)}
+			value={app.planCanvas}
+			onValueChange={(v) => v && app.setPlanCanvas(v as PlanCanvas)}
 			aria-label="Plan view: what is shown"
 		>
-			{#each PLAN_VIEWS as p (p.value)}
+			{#each PLAN_CANVASES as p (p.value)}
 				<Tip text={p.title}>
 					<ToggleGroup.Item value={p.value} class={pillToggle}>{p.label}</ToggleGroup.Item>
 				</Tip>
