@@ -225,12 +225,17 @@ class CampaignState {
 		});
 	}
 
-	/** Move a goal to position `to` (goals are planned in order). */
-	moveGoal(key: EntityKey, to: number) {
+	/**
+	 * Move a goal `by` places (negative: earlier; goals are planned in order). Relative to where
+	 * the goal is when the edit runs, so quick clicks queued behind other edits each count.
+	 */
+	moveGoal(key: EntityKey, by: number) {
 		return this.edit(this.activeId, (c) => {
-			if (!c.goals.includes(key)) return null;
-			c.goals = c.goals.filter((g) => g !== key);
-			c.goals.splice(Math.max(0, Math.min(to, c.goals.length)), 0, key);
+			const from = c.goals.indexOf(key);
+			const to = Math.max(0, Math.min(from + by, c.goals.length - 1));
+			if (from < 0 || to === from) return null;
+			c.goals.splice(from, 1);
+			c.goals.splice(to, 0, key);
 			return c;
 		});
 	}

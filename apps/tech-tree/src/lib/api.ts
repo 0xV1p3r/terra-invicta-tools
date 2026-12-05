@@ -474,7 +474,12 @@ const mockApi: typeof tauriApi = {
 	getSolarSystem: () => fixture<SolarSystem>('solar-system'),
 	listCampaigns: async () => {
 		let stored = mockCampaigns();
-		if (!stored) storeMockCampaigns((stored = [await mockSample()]));
+		if (!stored) {
+			const sample = await mockSample();
+			// A campaign saved while the sample loaded already initialised the storage.
+			stored = mockCampaigns();
+			if (!stored) storeMockCampaigns((stored = [sample]));
+		}
 		return stored.sort((a, b) => b.updated - a.updated);
 	},
 	saveCampaign: async (campaign) => {
@@ -494,26 +499,18 @@ const mockApi: typeof tauriApi = {
 	},
 	deleteCampaign: async (id) =>
 		storeMockCampaigns((mockCampaigns() ?? []).filter((c) => c.id !== id)),
-	// The sample campaign's recorded plan, whatever the campaign, with the campaign's marks: what
-	// it completed is done and no longer a step, what it un-marked is available again.
-	getPlan: async (_lang, campaign) => {
-		const plan = await fixture<PlanResult>('plan');
-		const done = new Set(campaign.completed.map((c) => c.key));
-		const status = Object.fromEntries(
-			Object.entries(plan.status).map(([key, s]): [EntityKey, PlanStatus] => [
-				key,
-				done.has(key) ? 'done' : s === 'done' ? 'available' : s
-			])
-		);
-		for (const key of done) status[key] = 'done';
+	getPlan: async (_lang, campaign) => mockPlan(campaign),
+	// The recorded path without the research the campaign completed since.
+	getPlanGraph: async (_lang, campaign) => {
+		const [graph, plan] = await Promise.all([fixture<TreeGraph>('plan-graph'), mockPlan(campaign)]);
+		const keep = new Set(plan.steps.map((s) => s.entity.key));
 		return {
-			...plan,
-			status,
-			steps: plan.steps.filter((s) => !done.has(s.entity.key)),
-			next: plan.next.filter((key) => !done.has(key))
+			...graph,
+			nodes: graph.nodes.filter((n) => keep.has(n.key)),
+			edges: graph.edges.filter((e) => keep.has(e.from) && keep.has(e.to)),
+			totalCost: plan.techCost + plan.projectCost
 		};
 	},
-	getPlanGraph: () => fixture<TreeGraph>('plan-graph'),
 	// No planner in mock mode: marking edits `key` alone.
 	planMark: async (_lang, campaign, key) =>
 		campaign.completed.some((c) => c.key === key)
@@ -534,6 +531,33 @@ const mockApi: typeof tauriApi = {
 const MOCK_CAMPAIGNS = 'ti-tech-tree:mock-campaigns';
 
 const mockSample = () => fixture<Campaign>('plan-campaign');
+
+/**
+ * The sample campaign's recorded plan, whatever the campaign, with the campaign's marks: what it
+ * completed is done and no longer a step (nor in the totals), what it un-marked is available again.
+ */
+async function mockPlan(campaign: Campaign): Promise<PlanResult> {
+	const plan = await fixture<PlanResult>('plan');
+	const done = new Set(campaign.completed.map((c) => c.key));
+	const status = Object.fromEntries(
+		Object.entries(plan.status).map(([key, s]): [EntityKey, PlanStatus] => [
+			key,
+			done.has(key) ? 'done' : s === 'done' ? 'available' : s
+		])
+	);
+	for (const key of done) status[key] = 'done';
+	const steps = plan.steps.filter((s) => !done.has(s.entity.key));
+	const cost = (tech: boolean) =>
+		steps.filter((s) => (s.entity.kind === 'tech') === tech).reduce((sum, s) => sum + s.cost, 0);
+	return {
+		...plan,
+		status,
+		steps,
+		next: plan.next.filter((key) => !done.has(key)),
+		techCost: cost(true),
+		projectCost: cost(false)
+	};
+}
 
 /** The stored mock campaigns; null before the first list (which stores the sample). */
 function mockCampaigns(): Campaign[] | null {

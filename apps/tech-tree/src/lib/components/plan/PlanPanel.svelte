@@ -271,15 +271,10 @@
 								<span class="flex min-w-0 flex-1 {status === 'done' ? 'opacity-60' : ''}"
 									>{@render entityName(key)}</span
 								>
-								{@render tipButton(
-									'Move up',
-									() => campaign.moveGoal(key, i - 1),
-									ArrowUp,
-									i === 0
-								)}
+								{@render tipButton('Move up', () => campaign.moveGoal(key, -1), ArrowUp, i === 0)}
 								{@render tipButton(
 									'Move down',
-									() => campaign.moveGoal(key, i + 1),
+									() => campaign.moveGoal(key, 1),
 									ArrowDown,
 									i === goals.length - 1
 								)}
