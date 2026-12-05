@@ -2,6 +2,7 @@
 // The backend computes statuses and plans (src-tauri/src/campaigns.rs); this keeps the
 // campaign being edited, saves every change and refetches the plan.
 import { api, type Campaign, type EntityKey, type PlanResult } from '#lib/api.ts';
+import { CampaignEdits, type Edit } from '#lib/campaign-edits.ts';
 import { dataRevision } from '#lib/data.svelte.ts';
 import { planInputKey, PlanView, type PlanActions } from '#lib/plan-view.ts';
 import { chosenScope } from '#lib/scope.svelte.ts';
@@ -20,6 +21,13 @@ function loadActive(): string | null {
 export interface PlanScope {
 	scenario: string;
 	faction: string;
+}
+
+/** An un-mark awaiting confirmation: `lost` would be un-marked with `key` in campaign `id`. */
+export interface PendingUnmark {
+	id: string;
+	key: EntityKey;
+	lost: EntityKey[];
 }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -134,26 +142,17 @@ class CampaignState {
 	 * Replace the active campaign's research state with the save at `path` (default: the save
 	 * it was imported from); goals, choices and name stay.
 	 */
-	async updateFromSave(path = this.active?.save?.path) {
-		const c = this.snapshot();
-		if (!c || !path) return null;
-		const imported = await this.call(() => api.importSave(chosenScope.current.lang, path, c));
-		return imported && this.write(imported);
+	updateFromSave(path = this.active?.save?.path) {
+		const lang = chosenScope.current.lang;
+		return path ? this.edit(this.activeId, (c) => api.importSave(lang, path, c)) : null;
 	}
 
-	async rename(id: string, name: string) {
-		const c = this.list?.find((x) => x.id === id);
-		if (c) await this.write({ ...$state.snapshot(c), name });
+	rename(id: string, name: string) {
+		return this.edit(id, (c) => ({ ...c, name }));
 	}
 
 	async remove(id: string) {
-		try {
-			await api.deleteCampaign(id);
-			this.list = (this.list ?? []).filter((c) => c.id !== id);
-			if (this.activeId === id) this.activate(null);
-		} catch (e) {
-			this.error = message(e);
-		}
+		await this.call(() => this.edits.remove(id));
 	}
 
 	// ---- edits of the active campaign (each one is saved) ----
@@ -163,80 +162,119 @@ class CampaignState {
 	 * refuses research with an unmarked requirement otherwise.
 	 */
 	markDone(key: EntityKey, withPrereqs = false) {
-		return this.edit((c, lang) => api.planMark(lang, c, key, withPrereqs));
-	}
-
-	/** What `unmark(key)` would un-mark besides `key` (to confirm it; it may change before). */
-	dependentsLost(key: EntityKey): Promise<EntityKey[] | null> {
-		const c = this.snapshot();
-		return c
-			? this.call(() => api.planDependentsLost(chosenScope.current.lang, c, key))
-			: Promise.resolve([]);
+		const lang = chosenScope.current.lang;
+		return this.edit(this.activeId, (c) => api.planMark(lang, c, key, withPrereqs));
 	}
 
 	/**
-	 * Un-mark `key` and the completed research that loses a requirement through it, worked out
-	 * on the campaign as it is when this runs.
+	 * Un-mark `key` in the active campaign if no other completed research needs it. Otherwise
+	 * nothing changes yet: resolves with what would be un-marked with it, to confirm
+	 * (`confirmUnmark`); null once un-marked (or on an error, see `error`).
 	 */
-	unmark(key: EntityKey) {
-		return this.edit((c, lang) => api.planUnmark(lang, c, key));
+	unmark(key: EntityKey): Promise<PendingUnmark | null> {
+		return this.activeId ? this.unmarkIn(this.activeId, key, []) : Promise.resolve(null);
+	}
+
+	/**
+	 * Un-mark `p.key` and the research confirmed with it, in the campaign it was asked for. The
+	 * backend works the cascade out again on the campaign as it is by then: if that differs from
+	 * the confirmed one, nothing changes and this resolves with the new one to confirm.
+	 */
+	confirmUnmark(p: PendingUnmark): Promise<PendingUnmark | null> {
+		return this.unmarkIn(p.id, p.key, p.lost);
+	}
+
+	private async unmarkIn(id: string, key: EntityKey, confirmed: EntityKey[]) {
+		const lang = chosenScope.current.lang;
+		let pending: PendingUnmark | null = null;
+		await this.edit(id, async (c) => {
+			const result = await api.planUnmark(lang, c, key, confirmed);
+			if (result.kind === 'done') return result.campaign;
+			pending = { id, key, lost: result.lost };
+			return null;
+		});
+		return pending;
 	}
 
 	/** Times a repeatable project or end-game tech was completed (0 un-marks it, see `unmark`). */
 	async setCompletions(key: EntityKey, count: number) {
 		if (count < 1) return this.unmark(key);
-		const c = this.snapshot();
-		if (!c) return;
-		c.completed = c.completed.filter((x) => x.key !== key);
-		c.completed.push({ key, count: Math.floor(count) });
-		await this.write(c);
+		await this.edit(this.activeId, (c) => {
+			c.completed = c.completed.filter((x) => x.key !== key);
+			c.completed.push({ key, count: Math.floor(count) });
+			return c;
+		});
 	}
 
-	async addGoal(key: EntityKey) {
-		const c = this.snapshot();
-		if (!c || c.goals.includes(key)) return;
-		c.goals.push(key);
-		await this.write(c);
+	addGoal(key: EntityKey) {
+		return this.edit(this.activeId, (c) => {
+			if (c.goals.includes(key)) return null;
+			c.goals.push(key);
+			return c;
+		});
 	}
 
-	async removeGoal(key: EntityKey) {
-		const c = this.snapshot();
-		if (!c) return;
-		c.goals = c.goals.filter((g) => g !== key);
-		await this.write(c);
+	removeGoal(key: EntityKey) {
+		return this.edit(this.activeId, (c) => {
+			c.goals = c.goals.filter((g) => g !== key);
+			return c;
+		});
 	}
 
 	/** Move a goal to position `to` (goals are planned in order). */
-	async moveGoal(key: EntityKey, to: number) {
-		const c = this.snapshot();
-		if (!c || !c.goals.includes(key)) return;
-		c.goals = c.goals.filter((g) => g !== key);
-		c.goals.splice(Math.max(0, Math.min(to, c.goals.length)), 0, key);
-		await this.write(c);
+	moveGoal(key: EntityKey, to: number) {
+		return this.edit(this.activeId, (c) => {
+			if (!c.goals.includes(key)) return null;
+			c.goals = c.goals.filter((g) => g !== key);
+			c.goals.splice(Math.max(0, Math.min(to, c.goals.length)), 0, key);
+			return c;
+		});
 	}
 
 	/** Research `option` for "any of" group `group` of `node` (null = let the plan choose). */
-	async pick(node: EntityKey, group: number, option: EntityKey | null) {
-		const c = this.snapshot();
-		if (!c) return;
-		c.picks = c.picks.filter((p) => !(p.node === node && p.group === group));
-		if (option) c.picks.push({ node, group, option });
-		await this.write(c);
+	pick(node: EntityKey, group: number, option: EntityKey | null) {
+		return this.edit(this.activeId, (c) => {
+			c.picks = c.picks.filter((p) => !(p.node === node && p.group === group));
+			if (option) c.picks.push({ node, group, option });
+			return c;
+		});
 	}
 
 	// ---- plumbing ----
 
-	private snapshot(): Campaign | null {
-		const c = this.active;
-		return c ? $state.snapshot(c) : null;
+	/** Show `c` in the list, first (most recently saved). */
+	private show(c: Campaign) {
+		this.list = [c, ...(this.list ?? []).filter((x) => x.id !== c.id)];
 	}
 
-	/** Save the active campaign as the backend edits it. */
-	private async edit(f: (c: Campaign, lang: string) => Promise<Campaign>) {
-		const c = this.snapshot();
-		if (!c) return;
-		const edited = await this.call(() => f(c, chosenScope.current.lang));
-		if (edited) await this.write(edited);
+	/**
+	 * Edits run one at a time per campaign, each on the campaign as the one before left it (see
+	 * `CampaignEdits`), so quick edits never undo each other and none outlives a delete.
+	 */
+	private edits = new CampaignEdits({
+		get: (id) => {
+			const c = this.list?.find((x) => x.id === id);
+			return c ? $state.snapshot(c) : null;
+		},
+		show: (c) => this.show(c),
+		save: (c) => api.saveCampaign(c),
+		remove: async (id) => {
+			await api.deleteCampaign(id);
+			this.list = (this.list ?? []).filter((c) => c.id !== id);
+			if (this.activeId === id) this.activate(null);
+		}
+	});
+
+	/** Edit and save campaign `id` (none: nothing happens); errors go to `error`. */
+	private async edit(id: string | null, f: Edit): Promise<Campaign | null> {
+		return id ? this.call(() => this.edits.edit(id, f)) : null;
+	}
+
+	/** Save a new campaign. */
+	private async write(c: Campaign): Promise<Campaign | null> {
+		const saved = await this.call(() => api.saveCampaign(c));
+		if (saved) this.show(saved);
+		return saved;
 	}
 
 	private async call<T>(f: () => Promise<T>): Promise<T | null> {
@@ -246,21 +284,6 @@ class CampaignState {
 			this.error = message(e);
 			return null;
 		}
-	}
-
-	/** Saves run one after another, so a later edit never lands before an earlier one. */
-	private queue: Promise<unknown> = Promise.resolve();
-
-	private write(c: Campaign): Promise<Campaign | null> {
-		// Show the edit at once; the plan follows when the backend answers.
-		this.list = [c, ...(this.list ?? []).filter((x) => x.id !== c.id || !c.id)];
-		const run = this.queue.then(async () => {
-			const saved = await this.call(() => api.saveCampaign(c));
-			if (saved) this.list = [saved, ...(this.list ?? []).filter((x) => x.id !== saved.id && x.id)];
-			return saved;
-		});
-		this.queue = run;
-		return run;
 	}
 
 	private planToken = 0;

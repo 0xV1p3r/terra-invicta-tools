@@ -7,7 +7,7 @@ use std::sync::Arc;
 use ti_data::{EntityId, Picks, Planner, Progress, Status, Texts, View, model};
 
 use crate::commands::{GraphLayout, build_graph};
-use crate::dto::{Campaign, Completion, PlanChoice, PlanResult, PlanStatus, PlanStep, ScopeArgs, TreeGraph};
+use crate::dto::{Campaign, Completion, PlanChoice, PlanResult, PlanStatus, PlanStep, ScopeArgs, TreeGraph, Unmarked};
 use crate::error::{CmdError, CmdResult};
 use crate::refs::{self, entity_ref};
 use crate::scope;
@@ -191,13 +191,6 @@ impl<'d> CampaignPlan<'d> {
             .collect())
     }
 
-    /// Completed research that loses a requirement when `key` is no longer completed (not `key`):
-    /// what [`CampaignPlan::unmark`] un-marks with it.
-    pub fn dependents_lost(&self, key: &str) -> CmdResult<Vec<String>> {
-        let lost = self.planner().dependents_lost(self.id(key)?);
-        Ok(lost.into_iter().map(|id| refs::key(&self.view, id)).collect())
-    }
-
     /// The campaign with `key` marked completed (unchanged if it already is). Without
     /// `with_prereqs` every requirement must be completed already; with it, everything `key`
     /// still needs is marked too.
@@ -220,14 +213,20 @@ impl<'d> CampaignPlan<'d> {
     }
 
     /// The campaign with `key` no longer completed, nor the completed research that loses a
-    /// requirement through it (as of this campaign, not an earlier [`CampaignPlan::dependents_lost`]).
-    pub fn unmark(&self, key: &str) -> CmdResult<Campaign> {
+    /// requirement through it, if that research is `confirmed` (in any order). Otherwise the
+    /// campaign is left alone and [`Unmarked::Confirm`] names what would be un-marked now: the
+    /// cascade is worked out on this campaign, which may have changed since it was confirmed.
+    pub fn unmark(&self, key: &str, confirmed: &[String]) -> CmdResult<Unmarked> {
         let id = self.id(key)?;
         let mut drop = self.planner().dependents_lost(id);
+        let lost: Vec<String> = drop.iter().map(|&id| refs::key(&self.view, id)).collect();
+        if lost.iter().collect::<BTreeSet<_>>() != confirmed.iter().collect() {
+            return Ok(Unmarked::Confirm { lost });
+        }
         drop.insert(id);
         let mut campaign = self.campaign.clone();
         campaign.completed.retain(|c| research(&self.view, &c.key).is_none_or(|id| !drop.contains(&id)));
-        Ok(campaign)
+        Ok(Unmarked::Done { campaign: Box::new(campaign) })
     }
 }
 
@@ -378,7 +377,7 @@ mod tests {
     }
 
     #[test]
-    fn up_to_dependents_lost_and_unknown_keys() {
+    fn up_to_lost_and_unknown_keys() {
         let ds = small();
         let mut c = campaign();
         c.picks = vec![PlanPick {
@@ -393,8 +392,8 @@ mod tests {
 
         c.completed = completed(&[(A, 1), (B, 1), (C, 1)]);
         let p = plan(&ds, &c);
-        assert_eq!(p.dependents_lost(A).unwrap(), [B, C]);
-        assert!(p.dependents_lost(C).unwrap().is_empty());
+        assert_eq!(lost(&p, A), [B, C]);
+        assert!(lost(&p, C).is_empty());
     }
 
     fn keys(c: &Campaign) -> Vec<(&str, u32)> {
@@ -417,10 +416,46 @@ mod tests {
         let mut repeated = marked.clone();
         repeated.completed.last_mut().unwrap().count = 3;
         let p = plan(&ds, &repeated);
-        assert_eq!(p.dependents_lost(A).unwrap(), [B, G, R]);
-        assert_eq!(keys(&p.unmark(A).unwrap()), [("TITechTemplate:Gone", 1)]);
-        assert_eq!(keys(&p.unmark(G).unwrap()), [("TITechTemplate:Gone", 1), (A, 1), (B, 1), (R, 3)]);
-        assert!(p.unmark("TITechTemplate:Gone").is_err());
+        assert_eq!(lost(&p, A), [B, G, R]);
+        assert_eq!(keys(&unmarked(p.unmark(A, &strings(&[R, G, B])))), [("TITechTemplate:Gone", 1)]);
+        assert_eq!(keys(&unmarked(p.unmark(G, &[]))), [("TITechTemplate:Gone", 1), (A, 1), (B, 1), (R, 3)]);
+        assert!(p.unmark("TITechTemplate:Gone", &[]).is_err());
+    }
+
+    /// What un-marking `key` un-marks with it.
+    fn lost(p: &CampaignPlan<'_>, key: &str) -> Vec<String> {
+        match p.unmark(key, &[]).unwrap() {
+            Unmarked::Done { .. } => Vec::new(),
+            Unmarked::Confirm { lost } => lost,
+        }
+    }
+
+    fn strings(keys: &[&str]) -> Vec<String> {
+        keys.iter().map(|k| k.to_string()).collect()
+    }
+
+    fn unmarked(u: CmdResult<Unmarked>) -> Campaign {
+        match u.unwrap() {
+            Unmarked::Done { campaign } => *campaign,
+            Unmarked::Confirm { lost } => panic!("asked to confirm {lost:?}"),
+        }
+    }
+
+    #[test]
+    fn unmark_asks_again_when_the_cascade_is_not_the_confirmed_one() {
+        let ds = small();
+        let mut c = campaign();
+        c.completed = completed(&[(A, 1), (B, 1)]);
+        let p = plan(&ds, &c);
+        // confirmed nothing, or B and C: un-marking A would un-mark B
+        let confirm = Unmarked::Confirm { lost: strings(&[B]) };
+        assert_eq!(p.unmark(A, &[]).unwrap(), confirm);
+        assert_eq!(p.unmark(A, &strings(&[B, C])).unwrap(), confirm);
+        // C was marked since B alone was confirmed
+        c.completed = completed(&[(A, 1), (B, 1), (C, 1)]);
+        let p = plan(&ds, &c);
+        assert_eq!(p.unmark(A, &strings(&[B])).unwrap(), Unmarked::Confirm { lost: strings(&[B, C]) });
+        assert!(keys(&unmarked(p.unmark(A, &strings(&[C, B])))).is_empty());
     }
 
     fn real_campaign(b: &Backend) -> Campaign {
@@ -472,8 +507,9 @@ mod tests {
         assert_eq!(plan.status[goal], PlanStatus::Done);
         // un-marking the first step un-marks the goal too
         let first = &up_to[0];
-        assert!(p.dependents_lost(first).unwrap().iter().any(|k| k == goal));
-        let c = p.unmark(first).unwrap();
+        assert!(lost(&p, first).iter().any(|k| k == goal));
+        let lost = lost(&p, first);
+        let c = unmarked(p.unmark(first, &lost));
         assert!(!c.completed.iter().any(|x| x.key == *goal || x.key == *first));
     }
 }

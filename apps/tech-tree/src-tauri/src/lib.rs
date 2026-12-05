@@ -279,16 +279,11 @@ async fn plan_mark(state: State<'_, AppState>, lang: String, campaign: Campaign,
     run_blocking(state, move |b| CampaignPlan::open(b, &lang, &campaign)?.mark(&key, with_prereqs)).await
 }
 
-/// The campaign with `key` un-marked, and the completed research that loses a requirement through it.
+/// The campaign with `key` un-marked, and the completed research that loses a requirement through
+/// it if that is `confirmed`; otherwise what would be un-marked with it, to confirm.
 #[tauri::command]
-async fn plan_unmark(state: State<'_, AppState>, lang: String, campaign: Campaign, key: String) -> CmdResult<Campaign> {
-    run_blocking(state, move |b| CampaignPlan::open(b, &lang, &campaign)?.unmark(&key)).await
-}
-
-/// Completed research that loses a requirement when `key` is un-marked (for confirming it).
-#[tauri::command]
-async fn plan_dependents_lost(state: State<'_, AppState>, lang: String, campaign: Campaign, key: String) -> CmdResult<Vec<String>> {
-    run_blocking(state, move |b| CampaignPlan::open(b, &lang, &campaign)?.dependents_lost(&key)).await
+async fn plan_unmark(state: State<'_, AppState>, lang: String, campaign: Campaign, key: String, confirmed: Vec<String>) -> CmdResult<Unmarked> {
+    run_blocking(state, move |b| CampaignPlan::open(b, &lang, &campaign)?.unmark(&key, &confirmed)).await
 }
 
 /// The game's save folder, if found (for the file picker).
@@ -355,7 +350,6 @@ pub fn run() {
             get_plan_graph,
             plan_mark,
             plan_unmark,
-            plan_dependents_lost,
             default_save_dir,
             import_save
         ])

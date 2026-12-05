@@ -10,8 +10,8 @@
 	import Target from '@lucide/svelte/icons/target';
 	import Undo2 from '@lucide/svelte/icons/undo-2';
 	import X from '@lucide/svelte/icons/x';
-	import type { EntityKey, EntityRef } from '#lib/api.ts';
-	import { campaign } from '#lib/campaign.svelte.ts';
+	import type { EntityRef } from '#lib/api.ts';
+	import { campaign, type PendingUnmark } from '#lib/campaign.svelte.ts';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { readableKey } from '#lib/format.ts';
@@ -28,11 +28,8 @@
 	/** Same size as the detail panel's tree actions above, which share this 2-column grid. */
 	const action = 'h-8 w-full';
 	let busy = $state(false);
-	/**
-	 * Completed research that un-marking would leave without a requirement (awaiting
-	 * confirmation; a preview: the backend works it out again when un-marking).
-	 */
-	let lost = $state.raw<EntityKey[] | null>(null);
+	/** Un-marking awaiting confirmation (what else it un-marks), in the campaign it was asked for. */
+	let pending = $state.raw<PendingUnmark | null>(null);
 
 	async function run(action: () => Promise<unknown>) {
 		busy = true;
@@ -43,19 +40,21 @@
 		}
 	}
 
-	/** Un-mark, first asking when research marked later depends on it. */
+	/** Un-mark, first asking when other completed research depends on it. */
 	function unmark() {
 		void run(async () => {
-			const dependents = await campaign.dependentsLost(entity.key);
-			if (!dependents) return;
-			if (dependents.length) lost = dependents;
-			else await campaign.unmark(entity.key);
+			pending = await campaign.unmark(entity.key);
 		});
 	}
 
+	/** Un-mark what was confirmed; if that has changed meanwhile, ask again. */
 	function confirmUnmark() {
-		lost = null;
-		void run(() => campaign.unmark(entity.key));
+		const confirmed = pending;
+		pending = null;
+		if (confirmed)
+			void run(async () => {
+				pending = await campaign.confirmUnmark(confirmed);
+			});
 	}
 
 	function setCount(next: number) {
@@ -180,14 +179,14 @@
 </section>
 
 <AlertDialog.Root
-	open={lost !== null}
+	open={pending !== null}
 	onOpenChange={(next) => {
-		if (!next) lost = null;
+		if (!next) pending = null;
 	}}
 >
 	<AlertDialog.Content>
-		{#if lost}
-			{@const keys = lost}
+		{#if pending}
+			{@const keys = pending.lost}
 			<AlertDialog.Header>
 				<AlertDialog.Title>Un-mark {entity.name}?</AlertDialog.Title>
 				<AlertDialog.Description>

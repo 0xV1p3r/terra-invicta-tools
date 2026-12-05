@@ -94,6 +94,8 @@ export type { PlanStep } from './generated/PlanStep';
 export type { PlanChoice } from './generated/PlanChoice';
 import type { PlanResult } from './generated/PlanResult';
 export type { PlanResult } from './generated/PlanResult';
+import type { Unmarked } from './generated/Unmarked';
+export type { Unmarked } from './generated/Unmarked';
 
 /** Text filter and page of `getWikiEntries`. */
 export interface WikiPageArgs {
@@ -214,13 +216,11 @@ const tauriApi = {
 		invoke<Campaign>('plan_mark', { lang, campaign, key, withPrereqs }),
 	/**
 	 * The campaign with `key` un-marked, and the completed research that loses a requirement
-	 * through it (worked out on `campaign`). Not saved yet.
+	 * through it (worked out on `campaign`) if that is `confirmed`; otherwise, unchanged, what
+	 * would be un-marked with it to confirm. Not saved yet.
 	 */
-	planUnmark: (lang: string, campaign: Campaign, key: EntityKey) =>
-		invoke<Campaign>('plan_unmark', { lang, campaign, key }),
-	/** What `planUnmark` would un-mark besides `key`, for confirming it. */
-	planDependentsLost: (lang: string, campaign: Campaign, key: EntityKey) =>
-		invoke<EntityKey[]>('plan_dependents_lost', { lang, campaign, key }),
+	planUnmark: (lang: string, campaign: Campaign, key: EntityKey, confirmed: EntityKey[]) =>
+		invoke<Unmarked>('plan_unmark', { lang, campaign, key, confirmed }),
 	/** The game's save folder, if found. */
 	defaultSaveDir: () => invoke<string | null>('default_save_dir'),
 	/**
@@ -498,10 +498,9 @@ const mockApi: typeof tauriApi = {
 			? campaign
 			: { ...campaign, completed: [...campaign.completed, { key, count: 1 }] },
 	planUnmark: async (_lang, campaign, key) => ({
-		...campaign,
-		completed: campaign.completed.filter((c) => c.key !== key)
-	}),
-	planDependentsLost: async () => []
+		kind: 'done',
+		campaign: { ...campaign, completed: campaign.completed.filter((c) => c.key !== key) }
+	})
 };
 
 // Mock campaigns live in localStorage, starting with the fixtures' sample campaign. Plans are the

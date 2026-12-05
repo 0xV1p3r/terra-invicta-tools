@@ -20,7 +20,7 @@
 	import Target from '@lucide/svelte/icons/target';
 	import Undo2 from '@lucide/svelte/icons/undo-2';
 	import X from '@lucide/svelte/icons/x';
-	import { campaign } from '#lib/campaign.svelte.ts';
+	import { campaign, type PendingUnmark } from '#lib/campaign.svelte.ts';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 
@@ -50,20 +50,20 @@
 	const actions = $derived(shown ? campaign.actionsFor(shown.key) : null);
 	const status = $derived(actions?.status);
 
-	/** Un-marking awaiting confirmation; `lost` is a preview (the backend works it out again). */
-	let pending = $state.raw<{ key: EntityKey; name: string; lost: string[] } | null>(null);
+	/** Un-marking awaiting confirmation, in the campaign it was asked for. */
+	let pending = $state.raw<(PendingUnmark & { name: string }) | null>(null);
 
 	async function unmark(key: EntityKey, name: string) {
-		const lost = await campaign.dependentsLost(key);
-		if (lost === null) return; // the store reports the error
-		if (!lost.length) await campaign.unmark(key);
-		else pending = { key, name, lost };
+		const ask = await campaign.unmark(key);
+		if (ask) pending = { ...ask, name };
 	}
 
+	/** Un-mark what was confirmed; if that has changed meanwhile, ask again. */
 	async function confirmUnmark() {
 		const c = pending;
 		pending = null;
-		if (c) await campaign.unmark(c.key);
+		const ask = c && (await campaign.confirmUnmark(c));
+		if (ask) pending = { ...ask, name: c.name };
 	}
 
 	const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;

@@ -1023,6 +1023,22 @@ pub struct PlanChoice {
     pub picked: bool,
 }
 
+/// Outcome of `plan_unmark`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/lib/generated/"))]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Unmarked {
+    /// The campaign with the research and what lost a requirement through it un-marked.
+    Done { campaign: Box<Campaign> },
+    /// Un-marking would also un-mark other completed research than was confirmed (these keys, as
+    /// of the campaign now): nothing was changed; confirm these and ask again.
+    Confirm {
+        #[cfg_attr(test, ts(as = "Vec<EntityKey>"))]
+        lost: Vec<String>,
+    },
+}
+
 /// The campaign's research state and plan (`get_plan`).
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
