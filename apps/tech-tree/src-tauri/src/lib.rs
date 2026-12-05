@@ -88,8 +88,8 @@ async fn list_builds(state: State<'_, AppState>) -> CmdResult<Vec<BuildInfo>> {
 async fn set_build(state: State<'_, AppState>, extractor: State<'_, Extractor>, build_id: Option<String>) -> CmdResult<()> {
     let (state, extractor) = (AppState::clone(&state), Extractor::clone(&extractor));
     spawn(move || {
-        let _ops = extractor.exclusive("switching builds")?;
-        state.set_build(build_id)
+        let ops = extractor.exclusive("switching builds")?;
+        state.set_build(&ops, build_id)
     })
     .await
 }
@@ -100,8 +100,8 @@ async fn set_build(state: State<'_, AppState>, extractor: State<'_, Extractor>, 
 async fn set_data_dir(state: State<'_, AppState>, extractor: State<'_, Extractor>, path: String) -> CmdResult<()> {
     let (state, extractor) = (AppState::clone(&state), Extractor::clone(&extractor));
     spawn(move || {
-        let _ops = extractor.exclusive("choosing another data folder")?;
-        state.set_data_dir(path.into())
+        let ops = extractor.exclusive("choosing another data folder")?;
+        state.set_data_dir(&ops, path.into())
     })
     .await
 }
