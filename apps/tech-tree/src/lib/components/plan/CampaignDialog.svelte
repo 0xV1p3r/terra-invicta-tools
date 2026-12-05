@@ -94,18 +94,17 @@
 				<div class="grid gap-2">
 					<Label id="{id}-scenario">Scenario</Label>
 					<Select.Root type="single" bind:value={scenario}>
-						<Select.Trigger class="w-full" aria-labelledby="{id}-scenario"
-							><span class="truncate">{scenarioInfo?.label ?? 'Choose a scenario'}</span
-							></Select.Trigger
-						>
+						<Select.Trigger class="w-full" aria-labelledby="{id}-scenario">
+							<span class="truncate">{scenarioInfo?.label ?? 'Choose a scenario'}</span>
+						</Select.Trigger>
 						<Select.Content>
 							<Select.Group>
 								{#each listed as s (s.name)}
-									<Select.Item value={s.name} label={s.label}
-										>{s.label}{#if s.dlc}<Badge variant="secondary" class="px-1 py-0 text-[10px]"
-												>DLC</Badge
-											>{/if}</Select.Item
-									>
+									<Select.Item value={s.name} label={s.label}>
+										{s.label}{#if s.dlc}<Badge variant="secondary" class="px-1 py-0 text-[10px]">
+												DLC
+											</Badge>{/if}
+									</Select.Item>
 								{/each}
 							</Select.Group>
 							{#if other.length}
@@ -123,26 +122,25 @@
 				<div class="grid gap-2">
 					<Label id="{id}-faction">Faction</Label>
 					<Select.Root type="single" bind:value={faction}>
-						<Select.Trigger class="w-full" aria-labelledby="{id}-faction"
-							><span class="flex min-w-0 items-center gap-1.5"
-								>{#if factionInfo?.icon}<img
+						<Select.Trigger class="w-full" aria-labelledby="{id}-faction">
+							<span class="flex min-w-0 items-center gap-1.5">
+								{#if factionInfo?.icon}<img
 										src={assetUrl(factionInfo.icon) ?? undefined}
 										alt=""
 										class="size-4 shrink-0 object-contain"
-									/>{/if}<span class="truncate">{factionInfo?.label ?? 'Choose a faction'}</span
-								></span
-							></Select.Trigger
-						>
+									/>{/if}<span class="truncate">{factionInfo?.label ?? 'Choose a faction'}</span>
+							</span>
+						</Select.Trigger>
 						<Select.Content>
 							<Select.Group>
 								{#each app.meta?.factions ?? [] as f (f.name)}
-									<Select.Item value={f.name} label={f.label}
-										>{#if f.icon}<img
+									<Select.Item value={f.name} label={f.label}>
+										{#if f.icon}<img
 												src={assetUrl(f.icon) ?? undefined}
 												alt=""
 												class="size-4 object-contain"
-											/>{/if}{f.label}</Select.Item
-									>
+											/>{/if}{f.label}
+									</Select.Item>
 								{/each}
 							</Select.Group>
 						</Select.Content>

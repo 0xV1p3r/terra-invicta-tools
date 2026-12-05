@@ -288,11 +288,11 @@
 	}
 </script>
 
-{#snippet spoilerToggle(id: string)}<Label for={id} class="grid gap-1 text-xs"
-		>Show spoilers in wiki<span class="font-normal text-muted-foreground"
-			>Alien and story content.</span
-		></Label
-	><Switch {id} bind:checked={settings.wikiSpoilers} />{/snippet}
+{#snippet spoilerToggle(id: string)}<Label for={id} class="grid gap-1 text-xs">
+		Show spoilers in wiki<span class="font-normal text-muted-foreground">
+			Alien and story content.
+		</span>
+	</Label><Switch {id} bind:checked={settings.wikiSpoilers} />{/snippet}
 <svelte:window onkeydown={shortcut} />
 <Tip text="Browse the wiki" shortcut="Ctrl+Shift+K">
 	<Button
@@ -303,8 +303,9 @@
 		onclick={() => wiki.show()}
 		aria-label="Browse the wiki"
 		aria-keyshortcuts="Control+Shift+k Meta+Shift+k"
-		><BookOpen /><span class="hidden @min-[1800px]:inline">Wiki</span></Button
 	>
+		<BookOpen /><span class="hidden @min-[1800px]:inline">Wiki</span>
+	</Button>
 </Tip>
 <Dialog.Root bind:open={wiki.open}>
 	<!-- No backdrop blur, unlike the other dialogs: this one covers ~90% of the window, so the blur
@@ -315,9 +316,9 @@
 		class="wiki-dialog top-[5vh] right-[2vw] bottom-[5vh] left-[2vw] flex w-auto max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-none"
 	>
 		<Dialog.Header class="shrink-0 border-b p-4 pr-14">
-			<Dialog.Title>Wiki</Dialog.Title><Dialog.Description
-				>Browse game entities and their connections.</Dialog.Description
-			>
+			<Dialog.Title>Wiki</Dialog.Title><Dialog.Description>
+				Browse game entities and their connections.
+			</Dialog.Description>
 			<Input
 				bind:value={query}
 				onkeydown={listKey}
@@ -326,9 +327,9 @@
 				aria-label="Search all wiki entities"
 				class="focus-visible:border-ring focus-visible:ring-0 focus-visible:ring-offset-0"
 			/>
-			<Card.Description id="wiki-search-hint" class="text-xs"
-				>↑↓ to move, Enter to open</Card.Description
-			>
+			<Card.Description id="wiki-search-hint" class="text-xs">
+				↑↓ to move, Enter to open
+			</Card.Description>
 			{#if indexError}
 				<div class="flex items-center gap-3">
 					<p role="alert" class="text-sm text-destructive">Could not load wiki sections.</p>
@@ -347,17 +348,17 @@
 						aria-label="Filter wiki sections"
 					/>
 				</div>
-				<ScrollArea class="min-h-0 flex-1"
-					><Card.Content class="p-2">
+				<ScrollArea class="min-h-0 flex-1">
+					<Card.Content class="p-2">
 						{#if indexLoading}<Skeleton class="h-24 w-full" />{/if}
 						{#each groups as group (group)}
-							<Card.Description class="px-2 pt-5 pb-1.5 text-xs font-medium"
-								>{#if group === 'Spoilers'}<EyeOff
+							<Card.Description class="px-2 pt-5 pb-1.5 text-xs font-medium">
+								{#if group === 'Spoilers'}<EyeOff
 										class="mr-1 inline size-3 text-warning"
 									/>{:else if group === 'Technical'}<Wrench
 										class="mr-1 inline size-3"
-									/>{/if}{group}</Card.Description
-							>
+									/>{/if}{group}
+							</Card.Description>
 							{#each wiki.sections.filter((s) => s.group === group && s.label
 										.toLowerCase()
 										.includes(sectionFilter.toLowerCase())) as item (sectionId(item))}
@@ -380,17 +381,20 @@
 										wiki.show(item.template, !!item.spoiler);
 										query = '';
 									}}
-									><SectionIcon /><Card.Content class="flex-1 p-0">{item.label}</Card.Content><Badge
-										variant="secondary"
-										class="text-[10px] text-muted-foreground">{item.count.toLocaleString()}</Badge
-									></Button
 								>
+									<SectionIcon /><Card.Content class="flex-1 p-0">{item.label}</Card.Content><Badge
+										variant="secondary"
+										class="text-[10px] text-muted-foreground"
+									>
+										{item.count.toLocaleString()}
+									</Badge>
+								</Button>
 							{/each}{/each}
-					</Card.Content></ScrollArea
-				><Card.Footer class="flex items-center justify-between gap-2 border-t p-3"
-					>{@render spoilerToggle('wiki-spoilers')}</Card.Footer
-				></Card.Root
-			>
+					</Card.Content>
+				</ScrollArea><Card.Footer class="flex items-center justify-between gap-2 border-t p-3">
+					{@render spoilerToggle('wiki-spoilers')}
+				</Card.Footer>
+			</Card.Root>
 			<Card.Root
 				class="w-full shrink-0 gap-0 rounded-none border-0 py-0 shadow-none ring-0 md:w-[320px] md:border-r {wiki.selected
 					? 'max-md:hidden'
@@ -399,13 +403,13 @@
 			>
 				<div class={columnHeader}>
 					<div class="grid min-w-0 flex-1 gap-1">
-						<Card.Title class="truncate leading-tight"
-							>{global ? 'Search results' : (section?.label ?? 'Entries')}</Card.Title
-						>{#if browsing}<Card.Description class="text-xs"
-								>{matchCount.toLocaleString()} entries</Card.Description
-							>{/if}{#if global && hiddenHits}<Card.Description class="text-xs"
-								>{hiddenHits} spoiler results hidden</Card.Description
-							>{/if}
+						<Card.Title class="truncate leading-tight">
+							{global ? 'Search results' : (section?.label ?? 'Entries')}
+						</Card.Title>{#if browsing}<Card.Description class="text-xs">
+								{matchCount.toLocaleString()} entries
+							</Card.Description>{/if}{#if global && hiddenHits}<Card.Description class="text-xs">
+								{hiddenHits} spoiler results hidden
+							</Card.Description>{/if}
 					</div>
 				</div>
 				<!-- Narrow windows only: the sidebar's spoiler switch and sections; always: the filter. -->
@@ -423,20 +427,20 @@
 							query = '';
 						}}
 					>
-						<Select.Trigger class="w-full lg:hidden" aria-label="Section"
-							>{section?.label ?? 'Choose a section'}</Select.Trigger
-						>
+						<Select.Trigger class="w-full lg:hidden" aria-label="Section">
+							{section?.label ?? 'Choose a section'}
+						</Select.Trigger>
 						<Select.Content>
 							{#each groups as group (group)}
 								<Select.Group>
 									<Select.GroupHeading>{group}</Select.GroupHeading>
 									{#each wiki.sections.filter((s) => s.group === group) as item (sectionId(item))}
-										<Select.Item value={sectionId(item)} label={item.label}
-											>{item.label}
-											<span class="ml-auto text-xs text-muted-foreground"
-												>{item.count.toLocaleString()}</span
-											></Select.Item
-										>
+										<Select.Item value={sectionId(item)} label={item.label}>
+											{item.label}
+											<span class="ml-auto text-xs text-muted-foreground">
+												{item.count.toLocaleString()}
+											</span>
+										</Select.Item>
 									{/each}
 								</Select.Group>
 							{/each}
@@ -448,27 +452,29 @@
 							aria-label="Filter entries"
 						/>{/if}
 				</div>
-				<ScrollArea class="min-h-0 flex-1"
-					><Card.Content class="flex flex-col gap-1 p-2">
+				<ScrollArea class="min-h-0 flex-1">
+					<Card.Content class="flex flex-col gap-1 p-2">
 						{#if global ? searching : loading && !entries.length}<Skeleton
 								class="h-24 w-full"
-							/>{:else if global ? searchError : error}<Card.Description role="alert"
-								>{global
+							/>{:else if global ? searchError : error}<Card.Description role="alert">
+								{global
 									? `Could not search for “${query.trim()}”.`
-									: `Could not load ${section?.label ?? 'this section'}.`}</Card.Description
-							>
+									: `Could not load ${section?.label ?? 'this section'}.`}
+							</Card.Description>
 							<Button
 								variant="outline"
 								size="sm"
 								onclick={() => {
 									if (global) searchRetry++;
 									else entriesRetry++;
-								}}>Retry</Button
-							>{:else if !browsing}<Card.Description class="p-2 leading-relaxed"
-								>Choose a section or search all entries.</Card.Description
-							>{:else if !matching.length && !(loading && !global)}<Card.Description
-								>No entries found.</Card.Description
-							>{/if}
+								}}
+							>
+								Retry
+							</Button>{:else if !browsing}<Card.Description class="p-2 leading-relaxed">
+								Choose a section or search all entries.
+							</Card.Description>{:else if !matching.length && !(loading && !global)}<Card.Description>
+								No entries found.
+							</Card.Description>{/if}
 						{#each matching as entry, i (entry.entity.key)}
 							{@const entity = entry.entity}
 							{@const tone = SENTIMENT[entry.effect?.sentiment ?? 'neutral']}
@@ -495,69 +501,80 @@
 											entity.template,
 											wiki.sections.find((s) => s.template === entity.template)?.group
 										)}
-									/>{/if}<Card.Content class="min-w-0 flex-1 p-0"
-									><Card.Content class="flex items-start justify-between gap-2 p-0"
-										><Card.Title
+									/>{/if}<Card.Content class="min-w-0 flex-1 p-0">
+									<Card.Content class="flex items-start justify-between gap-2 p-0">
+										<Card.Title
 											class="text-sm leading-snug font-medium {entry.effect ? tone.text : ''}"
-											>{entry.effect?.label ?? entity.name}</Card.Title
 										>
+											{entry.effect?.label ?? entity.name}
+										</Card.Title>
 										{#if entry.effect?.modifier}<Badge
 												variant="outline"
 												class="shrink-0 font-mono text-xs {tone.badge}"
-												>{entry.effect.modifier}</Badge
-											>{/if}</Card.Content
-									>
+											>
+												{entry.effect.modifier}
+											</Badge>{/if}
+									</Card.Content>
 									{#if entry.subtitle && !entry.effect}<Card.Description
 											class="mt-0.5 truncate text-xs"
-											title={entry.subtitle}>{entry.subtitle}</Card.Description
-										>{/if}{#if cursor === i && wiki.selected !== entity.key}<Card.Description
-											class="mt-1 text-xs">Enter to open</Card.Description
-										>{/if}{#if global}<Card.Description class="text-xs"
-											>{KIND_LABELS[entity.kind]} · {wiki.label(entity.template)}</Card.Description
-										>{/if}</Card.Content
-								>
+											title={entry.subtitle}
+										>
+											{entry.subtitle}
+										</Card.Description>{/if}{#if cursor === i && wiki.selected !== entity.key}<Card.Description
+											class="mt-1 text-xs"
+										>
+											Enter to open
+										</Card.Description>{/if}{#if global}<Card.Description class="text-xs">
+											{KIND_LABELS[entity.kind]} · {wiki.label(entity.template)}
+										</Card.Description>{/if}
+								</Card.Content>
 							</Button>{/each}
 						{#if remaining > 0 && !error}<Button
 								variant="outline"
 								disabled={loadingMore}
 								onclick={loadMore}
-								>{loadingMore
-									? 'Loading…'
-									: `Show more (${remaining.toLocaleString()} remaining)`}</Button
-							>{/if}
-					</Card.Content></ScrollArea
-				></Card.Root
-			>
+							>
+								{loadingMore ? 'Loading…' : `Show more (${remaining.toLocaleString()} remaining)`}
+							</Button>{/if}
+					</Card.Content>
+				</ScrollArea>
+			</Card.Root>
 			<Card.Root
 				class="min-w-0 flex-1 gap-0 rounded-none border-0 py-0 shadow-none ring-0 {wiki.selected
 					? ''
 					: 'max-md:hidden'}"
 			>
 				<div class="{columnHeader} justify-start px-2">
-					<Button variant="ghost" size="sm" class="md:hidden" onclick={() => wiki.closeEntity()}
-						><ArrowLeft /> List</Button
-					><Button
+					<Button variant="ghost" size="sm" class="md:hidden" onclick={() => wiki.closeEntity()}>
+						<ArrowLeft /> List
+					</Button><Button
 						variant="ghost"
 						size="icon"
 						aria-label="Back"
 						disabled={!wiki.back.length}
-						onclick={() => wiki.goBack()}><ArrowLeft /></Button
-					><Button
+						onclick={() => wiki.goBack()}
+					>
+						<ArrowLeft />
+					</Button><Button
 						variant="ghost"
 						size="icon"
 						aria-label="Forward"
 						disabled={!wiki.forward.length}
-						onclick={() => wiki.goForward()}><ArrowRight /></Button
+						onclick={() => wiki.goForward()}
 					>
+						<ArrowRight />
+					</Button>
 					{#if wiki.selected && isResearch(wiki.selected.startsWith('TITechTemplate:') ? 'tech' : wiki.selected.startsWith('TIProjectTemplate:') ? 'project' : 'other')}<Button
 							variant="outline"
 							size="sm"
-							onclick={inTree}>In tech tree</Button
-						>{/if}
+							onclick={inTree}
+						>
+							In tech tree
+						</Button>{/if}
 				</div>
-				<ScrollArea class="min-h-0 flex-1"
-					><Card.Content class="p-5"
-						>{#if wiki.selected}<EntityView entityKey={wiki.selected} inWiki />{:else}<div
+				<ScrollArea class="min-h-0 flex-1">
+					<Card.Content class="p-5">
+						{#if wiki.selected}<EntityView entityKey={wiki.selected} inWiki />{:else}<div
 								class="flex flex-col items-center gap-3 py-16 text-center text-sm text-muted-foreground"
 							>
 								<BookOpen class="size-8 opacity-50" aria-hidden="true" />
@@ -566,9 +583,9 @@
 										? 'Select an entry to read its details and follow its references.'
 										: 'Choose a section or search all entries.'}
 								</p>
-							</div>{/if}</Card.Content
-					></ScrollArea
-				>
+							</div>{/if}
+					</Card.Content>
+				</ScrollArea>
 			</Card.Root>
 		</Card.Content>
 	</Dialog.Content>

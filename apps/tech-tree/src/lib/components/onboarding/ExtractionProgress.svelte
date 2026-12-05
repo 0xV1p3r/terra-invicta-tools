@@ -73,15 +73,15 @@
 					<Circle class="size-4 opacity-50" aria-hidden="true" />
 				{/if}
 				<span class:font-medium={state === 'current'}>{stage.label}</span>
-				<span class="sr-only"
-					>{state === 'done'
+				<span class="sr-only">
+					{state === 'done'
 						? '(done)'
 						: state === 'current'
 							? '(in progress)'
 							: state === 'failed'
 								? '(failed)'
-								: ''}</span
-				>
+								: ''}
+				</span>
 			</li>
 		{/each}
 	</ol>
@@ -95,9 +95,9 @@
 				aria-valuetext={`${Math.round(extraction.percent)}% overall, ${stageLabel}`}
 			/>
 			<div class="flex min-w-0 items-baseline justify-between gap-3 text-xs text-muted-foreground">
-				<span class="truncate" title={extraction.label ?? undefined}
-					>{extraction.label ?? `${stageLabel}…`}</span
-				>
+				<span class="truncate" title={extraction.label ?? undefined}>
+					{extraction.label ?? `${stageLabel}…`}
+				</span>
 				<span class="shrink-0 tabular-nums">{count}</span>
 			</div>
 		</div>
@@ -114,9 +114,9 @@
 	{:else if extraction.error}
 		<Alert.Root variant={extraction.cancelled ? 'default' : 'destructive'}>
 			<TriangleAlert />
-			<Alert.Title
-				>{extraction.cancelled ? 'Extraction cancelled' : 'Extraction failed'}</Alert.Title
-			>
+			<Alert.Title>
+				{extraction.cancelled ? 'Extraction cancelled' : 'Extraction failed'}
+			</Alert.Title>
 			<Alert.Description class="break-words">
 				{extraction.cancelled
 					? 'Nothing was written. You can start again at any time.'
@@ -124,9 +124,10 @@
 			</Alert.Description>
 		</Alert.Root>
 		<div class="flex flex-wrap gap-2">
-			<Button bind:ref={retryButton} onclick={onRetry}
-				><RotateCcw /> {extraction.cancelled ? 'Start again' : 'Retry'}</Button
-			>
+			<Button bind:ref={retryButton} onclick={onRetry}>
+				<RotateCcw />
+				{extraction.cancelled ? 'Start again' : 'Retry'}
+			</Button>
 			{#if onBack}
 				<Button variant="ghost" onclick={onBack}>Back</Button>
 			{/if}

@@ -112,9 +112,9 @@
 	}
 </script>
 
-<span id={descriptionId} class="sr-only"
-	>{disabled ? disabledReason : 'Show research matching any selected effect.'}</span
->
+<span id={descriptionId} class="sr-only">
+	{disabled ? disabledReason : 'Show research matching any selected effect.'}
+</span>
 <Popover.Root bind:open>
 	<Tip text={disabled ? disabledReason : triggerTip}>
 		<Popover.Trigger {disabled}>
@@ -154,9 +154,9 @@
 				<span class="flex min-w-0 items-center gap-1.5">
 					{#if narrowed}
 						<Funnel class="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-						<span class="truncate"
-							>{catalog.length} options in the filtered tree · matches <em>any</em></span
-						>
+						<span class="truncate">
+							{catalog.length} options in the filtered tree · matches <em>any</em>
+						</span>
 					{:else}
 						<span class="truncate">{catalog.length} options · matches <em>any</em> selected</span>
 					{/if}
@@ -185,9 +185,9 @@
 								<PropertyIcon property={chip.info} size={18} />
 							{/if}
 							<span class="truncate">{chip.info?.label ?? chip.id}</span>
-							{#if !chip.shown}<span class="sr-only"
-									>No research in the filtered tree has this property.</span
-								>{/if}
+							{#if !chip.shown}<span class="sr-only">
+									No research in the filtered tree has this property.
+								</span>{/if}
 							<Button
 								variant="ghost"
 								size="icon"
@@ -241,9 +241,9 @@
 													<span class="truncate">{p.label}</span>
 												</span>
 												{#if p.example}
-													<span class="truncate text-xs text-muted-foreground" title={p.example}
-														>{p.example}</span
-													>
+													<span class="truncate text-xs text-muted-foreground" title={p.example}>
+														{p.example}
+													</span>
 												{/if}
 											</div>
 											<span

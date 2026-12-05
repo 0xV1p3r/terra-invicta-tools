@@ -204,17 +204,19 @@
 								app.scope = { ...app.scope, lang };
 							}}
 						>
-							<Select.Trigger aria-labelledby="setting-language"
-								>{LANGUAGES[app.scope.lang] ?? app.scope.lang}</Select.Trigger
-							>
-							<Select.Content
-								><Select.Group>
+							<Select.Trigger aria-labelledby="setting-language">
+								{LANGUAGES[app.scope.lang] ?? app.scope.lang}
+							</Select.Trigger>
+							<Select.Content>
+								<Select.Group>
 									{#each app.meta?.languages ?? [] as lang (lang)}<Select.Item
 											value={lang}
-											label={LANGUAGES[lang] ?? lang}>{LANGUAGES[lang] ?? lang}</Select.Item
-										>{/each}
-								</Select.Group></Select.Content
-							>
+											label={LANGUAGES[lang] ?? lang}
+										>
+											{LANGUAGES[lang] ?? lang}
+										</Select.Item>{/each}
+								</Select.Group>
+							</Select.Content>
 						</Select.Root>
 					</div>
 				</section>
@@ -226,10 +228,10 @@
 								<span id="setting-data-dir" class="font-medium">Data folder</span>
 								<span class="truncate {helper}" title={app.meta.dataDir}>{app.meta.dataDir}</span>
 								{#if app.meta.dataDirSource === 'env'}
-									<span class={helper}
-										>TI_DATA_DIR overrides the saved folder. Change the environment variable to use
-										another folder.</span
-									>
+									<span class={helper}>
+										TI_DATA_DIR overrides the saved folder. Change the environment variable to use
+										another folder.
+									</span>
 								{/if}
 							</div>
 							<Button
@@ -237,8 +239,10 @@
 								size="sm"
 								aria-describedby="setting-data-dir"
 								disabled={switching || extraction.running || app.meta.dataDirSource === 'env'}
-								onclick={() => run(() => chooseDataDir(app.meta?.dataDir))}>Change…</Button
+								onclick={() => run(() => chooseDataDir(app.meta?.dataDir))}
 							>
+								Change…
+							</Button>
 						</div>
 						{#if builds.length > 1}
 							<div class="flex items-center justify-between gap-4">
@@ -252,23 +256,26 @@
 											run(() => switchBuild(value === LATEST ? null : value));
 									}}
 								>
-									<Select.Trigger aria-labelledby="setting-build"
-										>{buildTriggerLabel}</Select.Trigger
-									>
-									<Select.Content
-										><Select.Group>
-											<Select.Item value={LATEST} label="Always the latest"
-												>Always the latest</Select.Item
-											>
+									<Select.Trigger aria-labelledby="setting-build">
+										{buildTriggerLabel}
+									</Select.Trigger>
+									<Select.Content>
+										<Select.Group>
+											<Select.Item value={LATEST} label="Always the latest">
+												Always the latest
+											</Select.Item>
 											{#each builds as build (build.buildId)}<Select.Item
 													value={build.buildId}
 													label={buildLabel(build, build.buildId)}
-													>{buildLabel(build, build.buildId)}{#if build.latest}<span
-															class="ml-auto text-xs text-muted-foreground">latest</span
-														>{/if}</Select.Item
-												>{/each}
-										</Select.Group></Select.Content
-									>
+												>
+													{buildLabel(build, build.buildId)}{#if build.latest}<span
+															class="ml-auto text-xs text-muted-foreground"
+														>
+															latest
+														</span>{/if}
+												</Select.Item>{/each}
+										</Select.Group>
+									</Select.Content>
 								</Select.Root>
 							</div>
 						{/if}
@@ -290,8 +297,10 @@
 								size="sm"
 								aria-describedby="setting-extract"
 								disabled={switching || extraction.running || !extraction.game}
-								onclick={extractAgain}><RotateCcw /> Extract again</Button
+								onclick={extractAgain}
 							>
+								<RotateCcw /> Extract again
+							</Button>
 						</div>
 						<ExtractOptions disabled={extraction.running} />
 						{#if showProgress}
@@ -310,11 +319,9 @@
 										>
 											<span class="grid min-w-0">
 												<span class="truncate">{buildLabel(build, build.buildId)}</span>
-												<span class="text-xs text-muted-foreground"
-													>{sizes[build.dir] === undefined
-														? '…'
-														: formatBytes(sizes[build.dir])}</span
-												>
+												<span class="text-xs text-muted-foreground">
+													{sizes[build.dir] === undefined ? '…' : formatBytes(sizes[build.dir])}
+												</span>
 											</span>
 											{#if build.loaded}
 												<Badge variant="secondary">Loaded</Badge>
@@ -324,8 +331,10 @@
 													size="sm"
 													aria-label="Delete build {build.buildId}"
 													disabled={switching || extraction.running}
-													onclick={() => (deleting = build)}><Trash2 /> Delete</Button
+													onclick={() => (deleting = build)}
 												>
+													<Trash2 /> Delete
+												</Button>
 											{/if}
 										</li>
 									{/each}
@@ -466,16 +475,20 @@
 									size="sm"
 									aria-describedby="setting-update-check"
 									disabled={appUpdate.busy}
-									onclick={() => void appUpdate.install()}>Install and restart</Button
+									onclick={() => void appUpdate.install()}
 								>
+									Install and restart
+								</Button>
 							{:else}
 								<Button
 									variant="outline"
 									size="sm"
 									aria-describedby="setting-update-check"
 									disabled={appUpdate.status === 'checking'}
-									onclick={() => void appUpdate.check()}>Check now</Button
+									onclick={() => void appUpdate.check()}
 								>
+									Check now
+								</Button>
 							{/if}
 						</div>
 					</section>
@@ -483,15 +496,16 @@
 				<section class={section} aria-labelledby="settings-about">
 					<h2 id="settings-about" class={sectionHeading}>About</h2>
 					<div class="grid gap-1 {helper}">
-						<span
-							><span class="font-medium text-foreground">Terra Invicta Tools {__APP_VERSION__}</span
-							>, MIT License</span
-						>
+						<span>
+							<span class="font-medium text-foreground">
+								Terra Invicta Tools {__APP_VERSION__}
+							</span>, MIT License
+						</span>
 						<span class="select-text">github.com/0xV1p3r/terra-invicta-tools</span>
-						<span
-							>A fan project with no connection to Pavonis Interactive or Hooded Horse. Game data
-							and images belong to their owners and are read from your own installed copy.</span
-						>
+						<span>
+							A fan project with no connection to Pavonis Interactive or Hooded Horse. Game data and
+							images belong to their owners and are read from your own installed copy.
+						</span>
 					</div>
 				</section>
 			</div>
@@ -517,9 +531,9 @@
 			</AlertDialog.Header>
 			<AlertDialog.Footer>
 				<AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
-				<AlertDialog.Action variant="destructive" onclick={() => confirmDelete(build)}
-					>Delete</AlertDialog.Action
-				>
+				<AlertDialog.Action variant="destructive" onclick={() => confirmDelete(build)}>
+					Delete
+				</AlertDialog.Action>
 			</AlertDialog.Footer>
 		{/if}
 	</AlertDialog.Content>

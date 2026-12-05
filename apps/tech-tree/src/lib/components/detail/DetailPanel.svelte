@@ -49,20 +49,23 @@
 					size="sm"
 					class="h-8 gap-2 border border-input bg-input/30 px-2.5 shadow-2xs dark:hover:bg-input/50"
 					onclick={() => app.selected && wiki.openEntity(app.selected)}
-					><BookOpen /> Open in wiki</Button
-				>{/if}
+				>
+					<BookOpen /> Open in wiki
+				</Button>{/if}
 			<Button
 				variant="ghost"
 				size="icon"
 				class="size-8"
 				aria-label="Close details"
-				onclick={() => (app.panelOpen = false)}><X /></Button
+				onclick={() => (app.panelOpen = false)}
 			>
+				<X />
+			</Button>
 		</div>
 	</div>
-	<ScrollArea class="min-h-0 flex-1" bind:viewportRef={viewport}
-		><div class="{panelPadding} py-4">
+	<ScrollArea class="min-h-0 flex-1" bind:viewportRef={viewport}>
+		<div class="{panelPadding} py-4">
 			<EntityView entityKey={app.selected} bind:shown />
-		</div></ScrollArea
-	>
+		</div>
+	</ScrollArea>
 </Card.Root>
