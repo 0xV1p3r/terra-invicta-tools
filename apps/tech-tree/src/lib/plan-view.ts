@@ -3,7 +3,8 @@
 // actions on offer, all worked out once per plan (or campaign edit) from the backend's
 // `PlanResult`. Plain TypeScript: the campaign store (`#lib/campaign.svelte.ts`) exposes one
 // as `campaign.view`, and every planner view (tree marks, hover card, plan panel, detail
-// panel, plan menu) reads it, so they word and number things the same way.
+// panel, plan menu) reads it, so they word and number things the same way. Also the key of
+// what a plan depends on (`planInputKey`).
 import type {
 	Campaign,
 	EntityKey,
@@ -13,6 +14,17 @@ import type {
 	PlanStatus,
 	PlanStep
 } from '#lib/api.ts';
+
+/**
+ * Key of what a campaign's plan depends on: its research state, imported save, scope and the
+ * language, not its name or save time. The plan and the plan page's path graph are refetched
+ * when it changes.
+ */
+export function planInputKey(c: Campaign | null, lang: string): string {
+	return JSON.stringify(
+		c && [c.id, c.scenario, c.faction, c.completed, c.goals, c.picks, c.save, lang]
+	);
+}
 
 /** How each status reads, wherever it is shown (see `PlanView.label`). */
 const STATUS_LABELS: Record<PlanStatus, string> = {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { EntityKind, EntityRef, PlanResult, PlanStep } from '#lib/api.ts';
-import { PlanView, type PlanCampaign } from './plan-view';
+import type { Campaign, EntityKind, EntityRef, PlanResult, PlanStep } from '#lib/api.ts';
+import { planInputKey, PlanView, type PlanCampaign } from './plan-view';
 
 const ref = (key: string, kind: EntityKind = 'tech') =>
 	({ key, kind, name: `Name of ${key}` }) as EntityRef;
@@ -136,5 +136,39 @@ describe('PlanView', () => {
 			canMarkWithPrereqs: false,
 			canAddGoal: false
 		});
+	});
+});
+
+describe('planInputKey', () => {
+	const c: Campaign = {
+		id: 'c1',
+		name: 'One',
+		scenario: 's',
+		faction: 'f',
+		completed: [{ key: 't:1', count: 1 }],
+		goals: ['t:5'],
+		picks: [],
+		save: null,
+		updated: 1
+	};
+	const key = planInputKey(c, 'en');
+
+	it('ignores the name and save time', () => {
+		expect(planInputKey({ ...c, name: 'Renamed', updated: 2 }, 'en')).toBe(key);
+	});
+
+	it('changes with the research state, scope, imported save and language', () => {
+		const changed: Campaign[] = [
+			{ ...c, id: 'c2' },
+			{ ...c, scenario: 't' },
+			{ ...c, faction: 'g' },
+			{ ...c, completed: [] },
+			{ ...c, goals: [] },
+			{ ...c, picks: [{ node: 't:5', group: 0, option: 't:4' }] },
+			{ ...c, save: { path: 'x.gz' } as Campaign['save'] }
+		];
+		for (const other of changed) expect(planInputKey(other, 'en')).not.toBe(key);
+		expect(planInputKey(c, 'de')).not.toBe(key);
+		expect(planInputKey(null, 'en')).not.toBe(key);
 	});
 });

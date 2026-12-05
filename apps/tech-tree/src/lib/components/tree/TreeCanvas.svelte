@@ -24,6 +24,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { canvasControl } from '#lib/components/styles.ts';
+	import { planInputKey } from '#lib/plan-view.ts';
 	import { settings } from '#lib/settings.svelte.ts';
 	import { app } from '#lib/state.svelte.ts';
 	import { Camera, type View as CameraView } from './camera';
@@ -45,22 +46,14 @@
 	/** The tree page's filters apply (the plan page has none of its own besides "Completed"). */
 	const filtered = $derived(app.page === 'tree' && view.kind === 'full');
 
-	/**
-	 * The active campaign as the path depends on it: its research state and imported save (the
-	 * path's total is the plan's remaining cost), not its name or save time.
-	 */
-	const pathCampaign = $derived.by(() => {
-		const c = campaign.active;
-		return c ? { ...$state.snapshot(c), name: '', updated: 0 } : null;
-	});
-
 	/** Everything the current view depends on; a loaded graph is only "current" for its key. */
 	const request = $derived(
 		view.kind === 'path'
 			? {
 					kind: 'path' as const,
-					lang: app.scope.lang,
-					campaign: pathCampaign,
+					campaign: campaign.activeId,
+					// The path is refetched with the plan (its total is the plan's remaining cost).
+					plan: planInputKey(campaign.active, app.scope.lang),
 					mergeEdges: settings.mergeLinks
 				}
 			: view.kind === 'subtree'
@@ -162,7 +155,7 @@
 	const CAMERAS_SIZE = 8;
 	const cameraKey = (key: string) => {
 		const req = JSON.parse(key) as typeof request;
-		return req.kind === 'path' ? `path:${req.campaign?.id}` : key;
+		return req.kind === 'path' ? `path:${req.campaign}` : key;
 	};
 
 	function show(key: string, g: TreeGraph) {
@@ -176,6 +169,11 @@
 		}
 		app.treeKeys = new Set(g.nodes.map((n) => n.key));
 		loaded = { key, graph: g };
+	}
+
+	function planArgs() {
+		const c = campaign.active;
+		return c && { lang: app.scope.lang, campaign: $state.snapshot(c) };
 	}
 
 	$effect(() => {
@@ -193,7 +191,10 @@
 		const id = ++latest;
 		loading = true;
 		error = null;
-		if (req.kind === 'path' && !req.campaign) {
+		// The campaign and language as they are now, which `req.plan` keys (read untracked, so
+		// e.g. renaming the campaign doesn't refetch).
+		const path = req.kind === 'path' ? untrack(planArgs) : null;
+		if (req.kind === 'path' && !path) {
 			// No campaign yet (the plan page shows its empty state instead).
 			latest++;
 			loading = false;
@@ -201,7 +202,7 @@
 		}
 		const promise =
 			req.kind === 'path'
-				? api.getPlanGraph(req.lang, req.campaign!, req.mergeEdges)
+				? api.getPlanGraph(path!.lang, path!.campaign, req.mergeEdges)
 				: req.kind === 'full'
 					? api.getTree(req.scope, req.filter, req.layout, req.mergeEdges)
 					: req.kind === 'focus'
