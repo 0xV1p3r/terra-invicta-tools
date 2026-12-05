@@ -476,13 +476,9 @@ impl ResearchGraph {
 }
 
 impl Subgraph {
-    /// Sum of `researchCost` over nodes (base cost; repeatable/end-game scaling not applied).
+    /// Sum of [`View::research_cost`] over nodes (repeatable/end-game scaling not applied).
     pub fn research_cost(&self, view: &View<'_>) -> f64 {
-        self.nodes
-            .iter()
-            .filter_map(|id| view.record(*id)?.get("researchCost")?.as_f64())
-            .filter(|c| *c > 0.0)
-            .sum()
+        self.nodes.iter().map(|id| view.research_cost(*id)).sum()
     }
 }
 

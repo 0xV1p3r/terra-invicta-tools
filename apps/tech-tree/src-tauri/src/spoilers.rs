@@ -208,7 +208,7 @@ mod tests {
                 let factions = view.annotations(id).factions;
                 let alien_only = !factions.is_empty() && factions.iter().all(|f| f == "AlienCouncil");
                 assert_eq!(spoilers.contains(&id), alien_only, "{}", b.ds.entity(id).data_name);
-                if view.record(id).unwrap()["endGameTech"] == true {
+                if view.is_end_game_tech(id) {
                     assert!(!spoilers.contains(&id));
                 }
             }

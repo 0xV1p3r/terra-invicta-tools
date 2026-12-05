@@ -356,7 +356,7 @@ pub fn import_save(b: &Backend, lang: &str, path: &str, into: Option<Campaign>) 
         let key = tech(name);
         // End-game techs repeat; the save counts their completions per category.
         let repeats = research(&view, &key)
-            .filter(|&id| view.record(id).and_then(|r| r.get("endGameTech")).and_then(serde_json::Value::as_bool) == Some(true))
+            .filter(|&id| view.is_end_game_tech(id))
             .and_then(|id| refs::category(&view, id))
             .and_then(|cat| save.end_game_completions.as_ref()?.get(&cat).copied())
             .unwrap_or(1);
