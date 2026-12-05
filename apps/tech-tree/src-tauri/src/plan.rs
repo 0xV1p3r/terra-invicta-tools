@@ -1,0 +1,407 @@
+//! A campaign's research plan: its scope, its state resolved against that scope, and every
+//! query the planner commands need ([`CampaignPlan`]).
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
+
+use ti_data::{EntityId, Picks, Planner, Progress, Status, Texts, View, model};
+
+use crate::commands::{GraphLayout, build_graph};
+use crate::dto::{Campaign, PlanChoice, PlanResult, PlanStatus, PlanStep, ScopeArgs, TreeGraph};
+use crate::error::{CmdError, CmdResult};
+use crate::refs::{self, entity_ref};
+use crate::scope;
+use crate::state::Backend;
+
+/// One campaign planned in its scenario and faction. Built once per command; every answer
+/// (statuses, plan, path, marking) comes from the same resolved state.
+pub struct CampaignPlan<'d> {
+    view: View<'d>,
+    texts: Arc<Texts>,
+    spoilers: Arc<HashSet<EntityId>>,
+    state: Resolved,
+}
+
+/// The campaign's state resolved against its scope.
+struct Resolved {
+    progress: Progress,
+    goals: Vec<EntityId>,
+    picks: Picks,
+    /// From an imported save: points put in (and whether being researched) by research.
+    points: HashMap<EntityId, (f64, bool)>,
+    /// From an imported save: the projects it has unlocked.
+    unlocked: Option<HashSet<EntityId>>,
+    research_speed: f64,
+    unknown: Vec<String>,
+}
+
+impl<'d> CampaignPlan<'d> {
+    /// `campaign` in its scenario and faction, with texts in `lang`.
+    pub fn open(b: &'d Backend, lang: &str, campaign: &Campaign) -> CmdResult<Self> {
+        let args = ScopeArgs {
+            scenario: Some(campaign.scenario.clone()),
+            faction: Some(campaign.faction.clone()),
+            lang: lang.to_string(),
+        };
+        let view = b.ds.view(scope::resolve(&b.ds, &args)?);
+        let spoilers = b.spoilers(&view)?;
+        Ok(Self::new(view, b.texts(lang)?, spoilers, campaign))
+    }
+
+    fn new(view: View<'d>, texts: Arc<Texts>, spoilers: Arc<HashSet<EntityId>>, campaign: &Campaign) -> Self {
+        let state = resolve(&view, campaign);
+        Self { view, texts, spoilers, state }
+    }
+
+    fn planner(&self) -> Planner<'_, 'd> {
+        Planner::new(&self.view, &self.state.progress)
+    }
+
+    /// Research points `id` still needs: its next completion's cost at the campaign's research
+    /// speed, minus the points the imported save put in.
+    fn remaining_cost(&self, planner: &Planner<'_, 'd>, id: EntityId) -> f64 {
+        let points = self.state.points.get(&id).map_or(0.0, |p| p.0);
+        (planner.cost(id) / self.state.research_speed - points).max(0.0)
+    }
+
+    /// The planner's status, with projects the imported save has not unlocked set apart.
+    fn status(&self, planner: &Planner<'_, 'd>, id: EntityId) -> PlanStatus {
+        match planner.status(id) {
+            Status::Done => PlanStatus::Done,
+            Status::Available if self.view.kind(id) == model::Kind::Project && self.state.unlocked.as_ref().is_some_and(|u| !u.contains(&id)) => {
+                PlanStatus::NotUnlocked
+            }
+            Status::Available => PlanStatus::Available,
+            Status::Locked => PlanStatus::Locked,
+            Status::Unobtainable => PlanStatus::Unobtainable,
+        }
+    }
+
+    /// Status of every tech and project and the plan for the goals.
+    pub fn result(&self) -> PlanResult {
+        let (view, texts, spoilers, r) = (&self.view, &*self.texts, &*self.spoilers, &self.state);
+        let planner = self.planner();
+        let graph = view.research_graph();
+        let status: BTreeMap<String, PlanStatus> = graph.nodes().iter().map(|&id| (refs::key(view, id), self.status(&planner, id))).collect();
+        let plan = planner.plan(&r.goals, &r.picks);
+        let goals: HashSet<EntityId> = r.goals.iter().copied().collect();
+        let unblocks = plan.unblocks();
+        let (mut tech_cost, mut project_cost) = (0.0, 0.0);
+        let steps: Vec<PlanStep> = plan
+            .steps
+            .iter()
+            .zip(&unblocks)
+            .map(|(&id, &unblocks)| {
+                let (progress, active) = r.points.get(&id).copied().unwrap_or((0.0, false));
+                let cost = self.remaining_cost(&planner, id);
+                if view.kind(id) == model::Kind::Tech {
+                    tech_cost += cost;
+                } else {
+                    project_cost += cost;
+                }
+                PlanStep {
+                    entity: entity_ref(view, texts, id, spoilers),
+                    cost,
+                    progress,
+                    active,
+                    status: self.status(&planner, id),
+                    unblocks,
+                    goal: goals.contains(&id),
+                }
+            })
+            .collect();
+        let mut next: Vec<(usize, usize, String)> = steps
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.status == PlanStatus::Available)
+            .map(|(i, s)| (s.unblocks, i, s.entity.key.clone()))
+            .collect();
+        next.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        let choices = plan
+            .choices
+            .iter()
+            .map(|c| PlanChoice {
+                node: entity_ref(view, texts, c.node, spoilers),
+                group: c.group,
+                options: graph.requirements(c.node)[c.group]
+                    .options
+                    .iter()
+                    .filter(|o| graph.is_obtainable(**o))
+                    .map(|&o| entity_ref(view, texts, o, spoilers))
+                    .collect(),
+                chosen: refs::key(view, c.chosen),
+                picked: c.picked,
+            })
+            .collect();
+        PlanResult {
+            status,
+            steps,
+            next: next.into_iter().map(|(_, _, k)| k).collect(),
+            choices,
+            tech_cost,
+            project_cost,
+            research_speed: r.research_speed,
+            unreachable: plan.unreachable.iter().map(|&id| entity_ref(view, texts, id, spoilers)).collect(),
+            unknown: r.unknown.clone(),
+        }
+    }
+
+    /// The plan's path as a tree of its own: the research still needed for the goals (the plan's
+    /// steps) and the requirements between them, laid out left to right. `total_cost` is the
+    /// plan's remaining cost, as in [`CampaignPlan::result`].
+    pub fn graph(&self, merge_edges: bool) -> TreeGraph {
+        let planner = self.planner();
+        let plan = planner.plan(&self.state.goals, &self.state.picks);
+        let nodes: BTreeSet<EntityId> = plan.steps.iter().copied().collect();
+        let edges: BTreeSet<_> = self
+            .view
+            .research_graph()
+            .full()
+            .edges
+            .into_iter()
+            .filter(|e| nodes.contains(&e.from) && nodes.contains(&e.to))
+            .collect();
+        let layout = GraphLayout { bands: false, merge_edges };
+        let mut tree = build_graph(&self.view, &self.texts, &nodes, &edges, None, layout, false);
+        tree.total_cost = plan.steps.iter().map(|&id| self.remaining_cost(&planner, id)).sum();
+        tree
+    }
+
+    fn id(&self, key: &str) -> CmdResult<EntityId> {
+        research(&self.view, key).ok_or_else(|| CmdError::msg(format!("{key} is not research of this campaign")))
+    }
+
+    /// Keys to mark completed for "researched up to here": `key` and what it still needs (`key` last).
+    pub fn up_to(&self, key: &str) -> CmdResult<Vec<String>> {
+        let id = self.id(key)?;
+        Ok(self
+            .planner()
+            .up_to(id, &self.state.picks)
+            .into_iter()
+            .map(|id| refs::key(&self.view, id))
+            .collect())
+    }
+
+    /// Completed research that loses a requirement when `key` is no longer completed (not `key`).
+    pub fn dependents_lost(&self, key: &str) -> CmdResult<Vec<String>> {
+        let lost = self.planner().dependents_lost(self.id(key)?);
+        Ok(lost.into_iter().map(|id| refs::key(&self.view, id)).collect())
+    }
+}
+
+/// A research key of the view's graph, or `None`.
+pub(crate) fn research(view: &View<'_>, key: &str) -> Option<EntityId> {
+    let id = refs::parse_key(view, key).ok()?;
+    view.research_graph().contains(id).then_some(id)
+}
+
+fn resolve(view: &View<'_>, campaign: &Campaign) -> Resolved {
+    let mut unknown = Vec::new();
+    let mut lookup = |key: &str| {
+        let id = research(view, key);
+        if id.is_none() && !unknown.iter().any(|k| k == key) {
+            unknown.push(key.to_string());
+        }
+        id
+    };
+    let mut progress = Progress::new();
+    for c in &campaign.completed {
+        if let Some(id) = lookup(&c.key) {
+            progress.set(id, c.count.max(progress.count(id)));
+        }
+    }
+    let goals = campaign.goals.iter().filter_map(|k| lookup(k)).collect();
+    let mut picks = Picks::new();
+    for p in &campaign.picks {
+        if let (Some(node), Some(option)) = (lookup(&p.node), lookup(&p.option)) {
+            picks.insert((node, p.group), option);
+        }
+    }
+    let save = campaign.save.as_ref();
+    let points = save
+        .into_iter()
+        .flat_map(|s| &s.progress)
+        .filter_map(|p| Some((lookup(&p.key)?, (p.points, p.active))))
+        .collect();
+    // Unlocked projects the game data lacks are only noise: not reported.
+    let unlocked = save.map(|s| s.available.iter().filter_map(|k| research(view, k)).collect());
+    Resolved {
+        progress,
+        goals,
+        picks,
+        points,
+        unlocked,
+        research_speed: save.map_or(1.0, |s| s.research_speed).max(f64::MIN_POSITIVE),
+        unknown,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use ti_data::Scope;
+    use ti_data::scenario::META;
+    use ti_data::test_support::{dataset, scenario};
+
+    use super::*;
+    use crate::commands::tests::backend;
+    use crate::dto::{Completion, PlanPick, SaveLink, SaveProgress};
+
+    fn tech(name: &str, cost: f64, prereqs: &[&str]) -> serde_json::Value {
+        json!({"dataName": name, "researchCost": cost, "prereqs": prereqs})
+    }
+
+    /// A → B → G, A → C; R is a repeatable project needing A.
+    fn small() -> ti_data::Dataset {
+        dataset(
+            &[
+                (META, vec![scenario("S", 1, &[], None)]),
+                (
+                    model::TECH,
+                    vec![
+                        tech("A", 100.0, &[]),
+                        tech("B", 200.0, &["A"]),
+                        tech("C", 50.0, &["A"]),
+                        tech("G", 400.0, &["B"]),
+                    ],
+                ),
+                (
+                    model::PROJECT,
+                    vec![json!({"dataName": "R", "researchCost": 10.0, "prereqs": ["A"], "repeatable": true})],
+                ),
+                (model::FACTION, vec![json!({"dataName": "F"})]),
+            ],
+            json!({}),
+        )
+    }
+
+    const A: &str = "TITechTemplate:A";
+    const B: &str = "TITechTemplate:B";
+    const C: &str = "TITechTemplate:C";
+    const G: &str = "TITechTemplate:G";
+    const R: &str = "TIProjectTemplate:R";
+
+    fn plan<'d>(ds: &'d ti_data::Dataset, campaign: &Campaign) -> CampaignPlan<'d> {
+        let faction = ds.find(model::FACTION, "F").unwrap();
+        let view = ds.view(Scope::scenario(ds.scenarios()[0].idx).with_faction(faction));
+        let texts = Arc::new(Texts::load(ds, "en").unwrap());
+        CampaignPlan::new(view, texts, Arc::default(), campaign)
+    }
+
+    fn completed(keys: &[(&str, u32)]) -> Vec<Completion> {
+        keys.iter().map(|&(key, count)| Completion { key: key.into(), count }).collect()
+    }
+
+    fn campaign() -> Campaign {
+        Campaign {
+            name: "Test".into(),
+            scenario: "S".into(),
+            faction: "F".into(),
+            goals: vec![G.into(), R.into()],
+            ..Campaign::default()
+        }
+    }
+
+    #[test]
+    fn remaining_cost_applies_speed_and_points_in_plan_and_path() {
+        let ds = small();
+        let mut c = campaign();
+        c.completed = completed(&[(A, 1)]);
+        c.save = Some(SaveLink {
+            research_speed: 2.0,
+            progress: vec![SaveProgress {
+                key: B.into(),
+                points: 30.0,
+                active: true,
+            }],
+            available: vec![],
+            ..SaveLink::default()
+        });
+        let p = plan(&ds, &c);
+        let result = p.result();
+        let costs: Vec<(&str, f64)> = result.steps.iter().map(|s| (s.entity.key.as_str(), s.cost)).collect();
+        // B: 200 / 2 − 30; G: 400 / 2; R: 10 / 2
+        assert_eq!(costs, [(B, 70.0), (G, 200.0), (R, 5.0)]);
+        assert_eq!((result.tech_cost, result.project_cost), (270.0, 5.0));
+        // the save has not unlocked R
+        assert_eq!(result.status[R], PlanStatus::NotUnlocked);
+        assert_eq!(result.status[C], PlanStatus::Available);
+        assert_eq!(result.next, [B.to_string()]);
+
+        let graph = p.graph(true);
+        assert_eq!(graph.total_cost, result.tech_cost + result.project_cost);
+        let mut keys: Vec<&str> = graph.nodes.iter().map(|n| n.key.as_str()).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, [R, B, G]);
+    }
+
+    #[test]
+    fn up_to_dependents_lost_and_unknown_keys() {
+        let ds = small();
+        let mut c = campaign();
+        c.picks = vec![PlanPick {
+            node: "TITechTemplate:Gone".into(),
+            group: 0,
+            option: A.into(),
+        }];
+        let p = plan(&ds, &c);
+        assert_eq!(p.up_to(G).unwrap(), [A, B, G]);
+        assert!(p.up_to("TITechTemplate:Gone").is_err());
+        assert_eq!(p.result().unknown, ["TITechTemplate:Gone"]);
+
+        c.completed = completed(&[(A, 1), (B, 1), (C, 1)]);
+        let p = plan(&ds, &c);
+        assert_eq!(p.dependents_lost(A).unwrap(), [B, C]);
+        assert!(p.dependents_lost(C).unwrap().is_empty());
+    }
+
+    fn real_campaign(b: &Backend) -> Campaign {
+        let s = b.ds.scenarios().iter().find(|s| s.data_name == "2026Scenario").expect("2026 scenario");
+        Campaign {
+            name: "Test".into(),
+            scenario: s.data_name.clone(),
+            faction: "ResistCouncil".into(),
+            ..Campaign::default()
+        }
+    }
+
+    #[test]
+    fn plan_on_real_data() {
+        let Some(b) = backend() else { return };
+        let mut c = real_campaign(&b);
+        let goal = "TITechTemplate:NuclearFusioninSpace";
+        c.goals = vec![goal.into(), "TITechTemplate:NoSuchTech".into()];
+        let p = CampaignPlan::open(&b, "en", &c).unwrap();
+        let up_to = p.up_to(goal).unwrap();
+        assert_eq!(up_to.last().map(String::as_str), Some(goal));
+        let plan = p.result();
+        assert_eq!(plan.unknown, vec!["TITechTemplate:NoSuchTech".to_string()]);
+        let keys: Vec<&str> = plan.steps.iter().map(|s| s.entity.key.as_str()).collect();
+        assert_eq!(keys, up_to.iter().map(String::as_str).collect::<Vec<_>>());
+        assert!(plan.steps.last().unwrap().goal);
+        assert!(!plan.next.is_empty());
+        assert!(plan.tech_cost > 0.0);
+
+        // the path holds exactly the plan's steps, linked by their requirements
+        let path = p.graph(true);
+        let mut path_keys: Vec<&str> = path.nodes.iter().map(|n| n.key.as_str()).collect();
+        let mut step_keys = keys.clone();
+        path_keys.sort_unstable();
+        step_keys.sort_unstable();
+        assert_eq!(path_keys, step_keys);
+        assert!(!path.edges.is_empty());
+        assert!(path.edges.iter().all(|e| keys.contains(&e.from.as_str()) && keys.contains(&e.to.as_str())));
+        let goal_node = path.nodes.iter().find(|n| n.key == goal).unwrap();
+        assert!(path.nodes.iter().all(|n| n.column <= goal_node.column));
+        assert_eq!(path.total_cost, plan.tech_cost + plan.project_cost);
+
+        // marking everything up to the goal empties the plan
+        c.completed = up_to.iter().map(|k| Completion { key: k.clone(), count: 1 }).collect();
+        let p = CampaignPlan::open(&b, "en", &c).unwrap();
+        let plan = p.result();
+        assert!(plan.steps.is_empty());
+        assert_eq!(plan.status[goal], PlanStatus::Done);
+        let first = &up_to[0];
+        assert!(p.dependents_lost(first).unwrap().iter().any(|k| k == goal));
+    }
+}

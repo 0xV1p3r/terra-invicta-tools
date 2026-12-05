@@ -86,7 +86,7 @@ cargo test -p ti-tech-tree --release -- --ignored write_fixtures
 cd apps/tech-tree && pnpm dev
 ```
 
-The fixtures cover a sample of entities and searches in English. Anything else returns an error, and you can't switch folders or builds in this mode. `src-tauri/src/fixtures.rs` lists what the fixtures include.
+The fixtures cover a sample of entities and searches in English, and one sample campaign whose recorded plan is shown for every campaign. Anything else returns an error, and you can't switch folders or builds in this mode. `src-tauri/src/fixtures.rs` lists what the fixtures include.
 
 ## Checks
 

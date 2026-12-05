@@ -26,8 +26,8 @@ pub mod space;
 pub mod text;
 pub mod view;
 
-#[cfg(test)]
-mod test_support;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 
 pub use dataset::{DataRoot, Dataset, Entity, EntityId, Layer, LayerIdx, Reference, Variant};
 pub use effect_text::{EffectContext, EffectSegment};

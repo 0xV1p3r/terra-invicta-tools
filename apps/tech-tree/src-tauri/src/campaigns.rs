@@ -1,17 +1,17 @@
 //! Campaigns (research planning state): one JSON file per campaign in
-//! `<app data dir>/campaigns/`, apart from the extracted data, and the plan commands.
+//! `<app data dir>/campaigns/`, apart from the extracted data, and importing game saves.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use ti_data::{EntityId, Picks, Planner, Progress, Status, View, model};
+use ti_data::model;
 
-use crate::commands::{GraphLayout, build_graph};
-use crate::dto::{Campaign, Completion, PlanChoice, PlanResult, PlanStatus, PlanStep, SaveLink, SaveProgress, ScopeArgs, TreeGraph};
+use crate::dto::{Campaign, Completion, SaveLink, SaveProgress, ScopeArgs};
 use crate::error::{CmdError, CmdResult};
-use crate::refs::{self, entity_ref};
+use crate::plan::research;
+use crate::refs;
 use crate::scope;
 use crate::state::Backend;
 
@@ -112,203 +112,6 @@ fn new_id(dir: &Path) -> String {
         .map(|n| format!("c{:x}{}", nanos, if n == 0 { String::new() } else { format!("-{n}") }))
         .find(|id| !dir.join(format!("{id}.json")).exists())
         .expect("an unused id")
-}
-
-// ---- planning ---------------------------------------------------------------
-
-/// The campaign's scope (its scenario and faction) and its state resolved against it.
-struct Resolved {
-    progress: Progress,
-    goals: Vec<EntityId>,
-    picks: Picks,
-    /// From an imported save: points put in (and whether being researched) by research.
-    points: HashMap<EntityId, (f64, bool)>,
-    /// From an imported save: the projects it has unlocked.
-    unlocked: Option<HashSet<EntityId>>,
-    research_speed: f64,
-    unknown: Vec<String>,
-}
-
-fn campaign_scope(campaign: &Campaign, lang: &str) -> ScopeArgs {
-    ScopeArgs {
-        scenario: Some(campaign.scenario.clone()),
-        faction: Some(campaign.faction.clone()),
-        lang: lang.to_string(),
-    }
-}
-
-/// A research key of the view's graph, or `None`.
-fn research(view: &View<'_>, key: &str) -> Option<EntityId> {
-    let id = refs::parse_key(view, key).ok()?;
-    view.research_graph().contains(id).then_some(id)
-}
-
-fn resolve(view: &View<'_>, campaign: &Campaign) -> Resolved {
-    let mut unknown = Vec::new();
-    let mut lookup = |key: &str| {
-        let id = research(view, key);
-        if id.is_none() && !unknown.iter().any(|k| k == key) {
-            unknown.push(key.to_string());
-        }
-        id
-    };
-    let mut progress = Progress::new();
-    for c in &campaign.completed {
-        if let Some(id) = lookup(&c.key) {
-            progress.set(id, c.count.max(progress.count(id)));
-        }
-    }
-    let goals = campaign.goals.iter().filter_map(|k| lookup(k)).collect();
-    let mut picks = Picks::new();
-    for p in &campaign.picks {
-        if let (Some(node), Some(option)) = (lookup(&p.node), lookup(&p.option)) {
-            picks.insert((node, p.group), option);
-        }
-    }
-    let save = campaign.save.as_ref();
-    let points = save
-        .into_iter()
-        .flat_map(|s| &s.progress)
-        .filter_map(|p| Some((lookup(&p.key)?, (p.points, p.active))))
-        .collect();
-    // Unlocked projects the game data lacks are only noise: not reported.
-    let unlocked = save.map(|s| s.available.iter().filter_map(|k| research(view, k)).collect());
-    Resolved {
-        progress,
-        goals,
-        picks,
-        points,
-        unlocked,
-        research_speed: save.map_or(1.0, |s| s.research_speed).max(f64::MIN_POSITIVE),
-        unknown,
-    }
-}
-
-/// The planner's status, with projects the imported save has not unlocked set apart.
-fn status_dto(view: &View<'_>, r: &Resolved, id: EntityId, s: Status) -> PlanStatus {
-    match s {
-        Status::Done => PlanStatus::Done,
-        Status::Available if view.kind(id) == model::Kind::Project && r.unlocked.as_ref().is_some_and(|u| !u.contains(&id)) => PlanStatus::NotUnlocked,
-        Status::Available => PlanStatus::Available,
-        Status::Locked => PlanStatus::Locked,
-        Status::Unobtainable => PlanStatus::Unobtainable,
-    }
-}
-
-pub fn get_plan(b: &Backend, lang: &str, campaign: &Campaign) -> CmdResult<PlanResult> {
-    let scope_args = campaign_scope(campaign, lang);
-    let texts = b.texts(lang)?;
-    let view = b.ds.view(scope::resolve(&b.ds, &scope_args)?);
-    let spoilers = &*b.spoilers(&view)?;
-    let r = resolve(&view, campaign);
-    let planner = Planner::new(&view, &r.progress);
-    let graph = view.research_graph();
-    let status: BTreeMap<String, PlanStatus> = graph
-        .nodes()
-        .iter()
-        .map(|&id| (refs::key(&view, id), status_dto(&view, &r, id, planner.status(id))))
-        .collect();
-    let plan = planner.plan(&r.goals, &r.picks);
-    let goals: HashSet<EntityId> = r.goals.iter().copied().collect();
-    let unblocks = plan.unblocks();
-    let (mut tech_cost, mut project_cost) = (0.0, 0.0);
-    let steps: Vec<PlanStep> = plan
-        .steps
-        .iter()
-        .zip(&unblocks)
-        .map(|(&id, &unblocks)| {
-            let (progress, active) = r.points.get(&id).copied().unwrap_or((0.0, false));
-            let cost = (planner.cost(id) / r.research_speed - progress).max(0.0);
-            if view.kind(id) == model::Kind::Tech {
-                tech_cost += cost;
-            } else {
-                project_cost += cost;
-            }
-            PlanStep {
-                entity: entity_ref(&view, &texts, id, spoilers),
-                cost,
-                progress,
-                active,
-                status: status_dto(&view, &r, id, planner.status(id)),
-                unblocks,
-                goal: goals.contains(&id),
-            }
-        })
-        .collect();
-    let mut next: Vec<(usize, usize, String)> = steps
-        .iter()
-        .enumerate()
-        .filter(|(_, s)| s.status == PlanStatus::Available)
-        .map(|(i, s)| (s.unblocks, i, s.entity.key.clone()))
-        .collect();
-    next.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    let choices = plan
-        .choices
-        .iter()
-        .map(|c| PlanChoice {
-            node: entity_ref(&view, &texts, c.node, spoilers),
-            group: c.group,
-            options: graph.requirements(c.node)[c.group]
-                .options
-                .iter()
-                .filter(|o| graph.is_obtainable(**o))
-                .map(|&o| entity_ref(&view, &texts, o, spoilers))
-                .collect(),
-            chosen: refs::key(&view, c.chosen),
-            picked: c.picked,
-        })
-        .collect();
-    Ok(PlanResult {
-        status,
-        steps,
-        next: next.into_iter().map(|(_, _, k)| k).collect(),
-        choices,
-        tech_cost,
-        project_cost,
-        research_speed: r.research_speed,
-        unreachable: plan.unreachable.iter().map(|&id| entity_ref(&view, &texts, id, spoilers)).collect(),
-        unknown: r.unknown,
-    })
-}
-
-/// The plan's path as a tree of its own: the research still needed for the goals (the plan's
-/// steps) and the requirements between them, laid out left to right. `total_cost` is the
-/// plan's remaining cost.
-pub fn get_plan_graph(b: &Backend, lang: &str, campaign: &Campaign, merge_edges: bool) -> CmdResult<TreeGraph> {
-    let texts = b.texts(lang)?;
-    let view = b.ds.view(scope::resolve(&b.ds, &campaign_scope(campaign, lang))?);
-    let r = resolve(&view, campaign);
-    let planner = Planner::new(&view, &r.progress);
-    let plan = planner.plan(&r.goals, &r.picks);
-    let nodes: BTreeSet<EntityId> = plan.steps.iter().copied().collect();
-    let edges: BTreeSet<_> = view
-        .research_graph()
-        .full()
-        .edges
-        .into_iter()
-        .filter(|e| nodes.contains(&e.from) && nodes.contains(&e.to))
-        .collect();
-    let mut tree = build_graph(&view, &texts, &nodes, &edges, None, GraphLayout { bands: false, merge_edges }, false);
-    tree.total_cost = plan.steps.iter().map(|&id| planner.cost(id)).sum();
-    Ok(tree)
-}
-
-/// Keys to mark completed for "researched up to here": `key` and what it still needs.
-pub fn plan_up_to(b: &Backend, campaign: &Campaign, key: &str) -> CmdResult<Vec<String>> {
-    let view = b.ds.view(scope::resolve(&b.ds, &campaign_scope(campaign, "en"))?);
-    let id = research(&view, key).ok_or_else(|| CmdError::msg(format!("{key} is not research of this campaign")))?;
-    let r = resolve(&view, campaign);
-    let planner = Planner::new(&view, &r.progress);
-    Ok(planner.up_to(id, &r.picks).into_iter().map(|id| refs::key(&view, id)).collect())
-}
-
-/// Completed research that loses a requirement when `key` is no longer completed (not `key`).
-pub fn plan_dependents_lost(b: &Backend, campaign: &Campaign, key: &str) -> CmdResult<Vec<String>> {
-    let view = b.ds.view(scope::resolve(&b.ds, &campaign_scope(campaign, "en"))?);
-    let id = research(&view, key).ok_or_else(|| CmdError::msg(format!("{key} is not research of this campaign")))?;
-    let r = resolve(&view, campaign);
-    let lost: BTreeSet<EntityId> = Planner::new(&view, &r.progress).dependents_lost(id);
-    Ok(lost.into_iter().map(|id| refs::key(&view, id)).collect())
 }
 
 // ---- save import ---------------------------------------------------------------
@@ -416,17 +219,8 @@ pub fn import_save(b: &Backend, lang: &str, path: &str, into: Option<Campaign>) 
 mod tests {
     use super::*;
     use crate::commands::tests::backend;
-    use crate::dto::{Completion, PlanPick};
-
-    fn campaign(b: &Backend) -> Campaign {
-        let s = b.ds.scenarios().iter().find(|s| s.data_name == "2026Scenario").expect("2026 scenario");
-        Campaign {
-            name: "Test".into(),
-            scenario: s.data_name.clone(),
-            faction: "ResistCouncil".into(),
-            ..Campaign::default()
-        }
-    }
+    use crate::dto::PlanStatus;
+    use crate::plan::CampaignPlan;
 
     #[test]
     fn store_round_trips_and_rejects_bad_ids() {
@@ -467,52 +261,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn plan_on_real_data() {
-        let Some(b) = backend() else { return };
-        let mut c = campaign(&b);
-        let goal = "TITechTemplate:NuclearFusioninSpace";
-        c.goals = vec![goal.into(), "TITechTemplate:NoSuchTech".into()];
-        let up_to = plan_up_to(&b, &c, goal).unwrap();
-        assert_eq!(up_to.last().map(String::as_str), Some(goal));
-        let plan = get_plan(&b, "en", &c).unwrap();
-        assert_eq!(plan.unknown, vec!["TITechTemplate:NoSuchTech".to_string()]);
-        let keys: Vec<&str> = plan.steps.iter().map(|s| s.entity.key.as_str()).collect();
-        assert_eq!(keys, up_to.iter().map(String::as_str).collect::<Vec<_>>());
-        assert!(plan.steps.last().unwrap().goal);
-        assert!(!plan.next.is_empty());
-        assert!(plan.tech_cost > 0.0);
-
-        // the path holds exactly the plan's steps, linked by their requirements
-        let path = get_plan_graph(&b, "en", &c, true).unwrap();
-        let mut path_keys: Vec<&str> = path.nodes.iter().map(|n| n.key.as_str()).collect();
-        let mut step_keys = keys.clone();
-        path_keys.sort_unstable();
-        step_keys.sort_unstable();
-        assert_eq!(path_keys, step_keys);
-        assert!(!path.edges.is_empty());
-        assert!(path.edges.iter().all(|e| keys.contains(&e.from.as_str()) && keys.contains(&e.to.as_str())));
-        let goal_node = path.nodes.iter().find(|n| n.key == goal).unwrap();
-        assert!(path.nodes.iter().all(|n| n.column <= goal_node.column));
-
-        // marking everything up to the goal empties the plan
-        c.completed = up_to.iter().map(|k| Completion { key: k.clone(), count: 1 }).collect();
-        let plan = get_plan(&b, "en", &c).unwrap();
-        assert!(plan.steps.is_empty());
-        assert_eq!(plan.status[goal], PlanStatus::Done);
-        let first = &up_to[0];
-        let lost = plan_dependents_lost(&b, &c, first).unwrap();
-        assert!(lost.iter().any(|k| k == goal));
-
-        // a pick for an unknown node is reported, not fatal
-        c.picks = vec![PlanPick {
-            node: "TITechTemplate:Gone".into(),
-            group: 0,
-            option: first.clone(),
-        }];
-        assert!(get_plan(&b, "en", &c).unwrap().unknown.iter().any(|k| k == "TITechTemplate:Gone"));
-    }
-
     /// Imports the research notes' acceptance save when the developer's saves are present.
     #[test]
     fn import_local_save() {
@@ -537,7 +285,7 @@ mod tests {
         // the tech slot's points come off its cost
         let fusion = "TITechTemplate:NuclearFusioninSpace";
         c.goals = vec![fusion.into()];
-        let plan = get_plan(&b, "en", &c).unwrap();
+        let plan = CampaignPlan::open(&b, "en", &c).unwrap().result();
         let step = plan.steps.iter().find(|s| s.entity.key == fusion).unwrap();
         assert!(step.active && (step.progress - 28349.14).abs() < 0.01);
         assert!((step.cost - (50000.0 / link.research_speed - step.progress)).abs() < 0.01);

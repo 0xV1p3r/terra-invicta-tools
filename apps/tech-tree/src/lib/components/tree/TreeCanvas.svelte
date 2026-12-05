@@ -46,13 +46,13 @@
 	/** The tree page's filters apply (the plan page has none of its own besides "Completed"). */
 	const filtered = $derived(app.page === 'tree' && view.kind === 'full');
 
-	/** The active campaign as the path depends on it (its research state, not its name). */
+	/**
+	 * The active campaign as the path depends on it: its research state and imported save (the
+	 * path's total is the plan's remaining cost), not its name or save time.
+	 */
 	const pathCampaign = $derived.by(() => {
 		const c = campaign.active;
-		if (!c) return null;
-		const { completed, goals, picks, scenario, faction, id } = $state.snapshot(c);
-		// The name and the save's points and unlocks don't change the path: left out of the key.
-		return { completed, goals, picks, scenario, faction, id, name: '', updated: 0, save: null };
+		return c ? { ...$state.snapshot(c), name: '', updated: 0 } : null;
 	});
 
 	/** Everything the current view depends on; a loaded graph is only "current" for its key. */
