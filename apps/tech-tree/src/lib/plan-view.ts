@@ -16,14 +16,15 @@ import type {
 } from '#lib/api.ts';
 
 /**
- * Key of what a campaign's plan depends on: its research state, imported save, scope and the
- * language, not its name or save time. The plan and the plan page's path graph are refetched
- * when it changes.
+ * Key of what a campaign's plan depends on: its research state, imported save, scope, the
+ * language and the loaded data (`revision`, bumped on every data switch), not its name or save
+ * time. The plan and the plan page's path graph are refetched when it changes.
  */
-export function planInputKey(c: Campaign | null, lang: string): string {
-	return JSON.stringify(
+export function planInputKey(c: Campaign | null, lang: string, revision: number): string {
+	return JSON.stringify([
+		revision,
 		c && [c.id, c.scenario, c.faction, c.completed, c.goals, c.picks, c.save, lang]
-	);
+	]);
 }
 
 /** How each status reads, wherever it is shown (see `PlanView.label`). */

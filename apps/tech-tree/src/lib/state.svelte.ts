@@ -1,17 +1,19 @@
 // App-wide UI state shared by all components (Svelte 5 runes). Depends on the campaign store
 // (the plan page shows the active campaign's scope), which depends on `#lib/scope.svelte.ts`
 // rather than on this module, so there is no import cycle.
-import type {
-	Direction,
-	EntityKey,
-	EntityRef,
-	FullLayout,
-	Meta,
-	ScopeArgs,
-	TechCategory,
-	TreeFilter
+import {
+	api,
+	type Direction,
+	type EntityKey,
+	type EntityRef,
+	type FullLayout,
+	type Meta,
+	type ScopeArgs,
+	type TechCategory,
+	type TreeFilter
 } from '#lib/api.ts';
 import { campaign } from '#lib/campaign.svelte.ts';
+import { dataChanges, onDataChanged } from '#lib/data.svelte.ts';
 import { chosenScope } from '#lib/scope.svelte.ts';
 
 export type { FullLayout };
@@ -82,6 +84,26 @@ class AppState {
 		this.metadata = meta;
 	}
 	error = $state<string | null>(null);
+
+	private metaRequest = 0;
+
+	/**
+	 * Load the metadata in `lang`. Only the latest request lands. A failure is shown (`error`)
+	 * when there is no metadata yet, or after a data switch (`switched`), and passed on.
+	 */
+	async loadMeta(lang = this.scope.lang, switched = false) {
+		const request = ++this.metaRequest;
+		try {
+			const meta = await api.getMeta(lang);
+			if (request !== this.metaRequest) return;
+			this.meta = meta;
+			this.error = null;
+		} catch (cause) {
+			if (request !== this.metaRequest) return;
+			if (!this.meta || switched) this.error = String(cause);
+			throw cause;
+		}
+	}
 
 	page = $state<Page>('tree');
 
@@ -314,6 +336,28 @@ class AppState {
 		this.go({ kind: 'full', layout: this.fullLayout });
 		this.focus = focus;
 	}
+
+	/** Forget the old data's view, selection, history and filters (on a data switch). */
+	resetData() {
+		this.showFullTree();
+		this.selected = null;
+		this.focus = null;
+		this.mapSystem = null;
+		this.mapFocus = null;
+		this.back = [];
+		this.forward = [];
+		this.treeKeys = new Set();
+		this.clearFilters();
+	}
 }
 
 export const app = new AppState();
+
+onDataChanged(() => app.resetData());
+
+/**
+ * Switch the backend to other game data with `change` (false = nothing changed), then reload
+ * the metadata and have every store forget the old data (see `DataChanges.switchData`).
+ */
+export const switchData = (change: () => Promise<unknown>) =>
+	dataChanges.switchData(change, () => app.loadMeta(app.scope.lang, true));

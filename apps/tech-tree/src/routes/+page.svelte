@@ -8,6 +8,7 @@
 	import PanelRightOpen from '@lucide/svelte/icons/panel-right-open';
 	import { api, mockMode, type ExtractArgs, type TreeGraph } from '#lib/api.ts';
 	import { campaign } from '#lib/campaign.svelte.ts';
+	import { dataRevision, onDataChanged } from '#lib/data.svelte.ts';
 	import PlanEmpty from '#lib/components/plan/PlanEmpty.svelte';
 	import PlanPanel from '#lib/components/plan/PlanPanel.svelte';
 	import PlanToolbar from '#lib/components/plan/PlanToolbar.svelte';
@@ -34,8 +35,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { extraction } from '#lib/extraction.svelte.ts';
-	import { app } from '#lib/state.svelte.ts';
-	import { wiki } from '#lib/wiki.svelte.ts';
+	import { app, switchData } from '#lib/state.svelte.ts';
 
 	// The map mounts on first use and then stays (like the tree) so switching back is instant.
 	let mapMounted = $state(false);
@@ -137,23 +137,8 @@
 	// stays on screen meanwhile).
 	$effect(() => {
 		const lang = app.scope.lang;
-		untrack(() => void loadMeta(lang).catch(() => {}));
+		untrack(() => void app.loadMeta(lang).catch(() => {}));
 	});
-
-	let metaRequest = 0;
-	async function loadMeta(lang = app.scope.lang, switched = false) {
-		const request = ++metaRequest;
-		try {
-			const meta = await api.getMeta(lang);
-			if (request !== metaRequest) return;
-			app.meta = meta;
-			app.error = null;
-		} catch (cause) {
-			if (request !== metaRequest) return;
-			if (!app.meta || switched) app.error = String(cause);
-			throw cause;
-		}
-	}
 
 	// Campaigns are kept apart from the game data: load them once there is data to plan against.
 	let campaignsRequested = false;
@@ -163,77 +148,35 @@
 		void campaign.load();
 	});
 
-	let dataRevision = $state(0);
-	function resetData() {
-		// Same campaign, new build: statuses and steps may differ.
-		const active = campaign.active;
-		void campaign.refresh(active && $state.snapshot(active), app.scope.lang);
-		app.showFullTree();
-		app.selected = null;
-		app.focus = null;
-		app.mapSystem = null;
-		app.mapFocus = null;
-		app.back = [];
-		app.forward = [];
-		app.treeKeys = new Set();
-		app.clearFilters();
-		wiki.reset();
-		mapState.data = null;
-		mapState.playing = false;
-		mapState.time = NaN;
-		mapState.start = NaN;
-		treeGraph = null;
-		mapMounted = false;
-		dataRevision += 1;
-	}
+	// The stores reset themselves on a data switch; the page forgets its own view of the old data.
+	onMount(() =>
+		onDataChanged(() => {
+			treeGraph = null;
+			mapMounted = false;
+		})
+	);
 
 	async function chooseDataDir(current?: string) {
 		const { open } = await import('@tauri-apps/plugin-dialog');
 		const path = await open({ directory: true, defaultPath: current });
 		if (typeof path !== 'string') return;
-		await api.setDataDir(path);
-		try {
-			await loadMeta(app.scope.lang, true);
-		} finally {
-			resetData();
-		}
+		await switchData(() => api.setDataDir(path));
 	}
 
-	async function switchBuild(buildId: string | null) {
-		await api.setBuild(buildId);
-		try {
-			await loadMeta(app.scope.lang, true);
-		} finally {
-			resetData();
-		}
+	function switchBuild(buildId: string | null) {
+		return switchData(() => api.setBuild(buildId));
 	}
 
 	// After a window reload, follow an extraction that is still running; then show its build.
 	onMount(() => {
-		void extraction.resume().then(async (finished) => {
-			if (!finished) return;
-			try {
-				await loadMeta(app.scope.lang, true);
-			} catch {
-				// Shown by `app.error`.
-			} finally {
-				resetData();
-			}
-		});
+		// A reload failure is shown by `app.error`.
+		void switchData(() => extraction.resume()).catch(() => {});
 	});
 
 	/** Extract the game data; once the backend has loaded the new build, show it. */
-	async function extract(args: ExtractArgs) {
-		if (!(await extraction.run(args))) return;
-		try {
-			await loadMeta(app.scope.lang, true);
-		} finally {
-			resetData();
-		}
+	function extract(args: ExtractArgs) {
+		return switchData(() => extraction.run(args));
 	}
-
-	/** Remounts everything below on a data switch, so no component keeps data of the old build. */
-	const dataKey = $derived(dataRevision);
 </script>
 
 <Tooltip.Provider delayDuration={300}>
@@ -246,7 +189,8 @@
 			>
 		</main>
 	{:else}
-		{#key dataKey}
+		<!-- Remounts everything below on a data switch, so no component keeps data of the old build. -->
+		{#key dataRevision.current}
 			<div class="flex h-screen flex-col overflow-hidden">
 				<h1 class="sr-only">Terra Invicta Tools</h1>
 				<!--
