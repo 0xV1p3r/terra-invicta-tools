@@ -19,6 +19,7 @@ pub mod manifest;
 pub mod model;
 pub mod plan;
 pub mod refs;
+pub mod save;
 pub mod scenario;
 pub mod search;
 pub mod source;
@@ -29,11 +30,12 @@ pub mod view;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 
-pub use dataset::{DataRoot, Dataset, Entity, EntityId, Layer, LayerIdx, Reference, Variant};
+pub use dataset::{DataRoot, Dataset, Entity, EntityId, Layer, LayerIdx, Reference, Variant, entity_key};
 pub use effect_text::{EffectContext, EffectSegment};
 pub use error::{Error, Result};
 pub use graph::{PrereqGroup, ResearchGraph, Subgraph, Traversal};
 pub use plan::{Choice, Picks, Plan, Planner, Progress, Status};
+pub use save::{SavePoints, SaveResearch, research_speed};
 pub use scenario::{Scenario, ScenarioIdx, ScenarioSet};
 pub use search::{Hit, MatchField, SearchIndex};
 pub use text::{Locale, Texts};

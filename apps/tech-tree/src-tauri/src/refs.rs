@@ -7,8 +7,7 @@ use crate::dto::EntityRef;
 use crate::error::{CmdError, CmdResult};
 
 pub fn key(view: &View<'_>, id: EntityId) -> String {
-    let e = view.dataset().entity(id);
-    format!("{}:{}", e.template, e.data_name)
+    view.dataset().entity(id).key()
 }
 
 /// Entity of a key, if it exists in the dataset (any scope).

@@ -1,17 +1,14 @@
 //! Campaigns (research planning state): one JSON file per campaign in
 //! `<app data dir>/campaigns/`, apart from the extracted data, and importing game saves.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use ti_data::model;
+use ti_data::{SaveResearch, model};
 
 use crate::dto::{Campaign, Completion, SaveLink, SaveProgress, ScopeArgs};
 use crate::error::{CmdError, CmdResult};
-use crate::plan::research;
-use crate::refs;
 use crate::scope;
 use crate::state::Backend;
 
@@ -151,54 +148,26 @@ pub fn import_save(b: &Backend, lang: &str, path: &str, into: Option<Campaign>) 
             lang: lang.into(),
         },
     )?);
-    let tech = |name: &str| format!("{}:{name}", model::TECH);
-    let project = |name: &str| format!("{}:{name}", model::PROJECT);
-
-    let mut counts: BTreeMap<String, u32> = BTreeMap::new();
-    for name in &save.finished_techs {
-        let key = tech(name);
-        // End-game techs repeat; the save counts their completions per category.
-        let repeats = research(&view, &key)
-            .filter(|&id| view.is_end_game_tech(id))
-            .and_then(|id| refs::category(&view, id))
-            .and_then(|cat| save.end_game_completions.as_ref()?.get(&cat).copied())
-            .unwrap_or(1);
-        counts.insert(key, repeats.max(1));
-    }
-    // A repeatable project is listed once per completion; one-time projects someone else
-    // completed satisfy prerequisites too.
-    for name in save
-        .finished_projects
-        .iter()
-        .chain(save.finished_one_time_projects.iter().filter(|n| !save.finished_projects.contains(n)))
-    {
-        *counts.entry(project(name)).or_default() += 1;
-    }
-    let progress = save
-        .tech_slots
-        .iter()
-        .map(|t| SaveProgress {
-            key: tech(&t.tech),
-            points: t.accumulated,
-            active: true,
-        })
-        .chain(save.project_slots.iter().map(|p| SaveProgress {
-            key: project(&p.project),
-            points: p.accumulated,
-            active: p.active,
-        }))
-        .collect();
+    let research = SaveResearch::new(&view, &save);
     let d = save.game_date;
     let link = SaveLink {
         path: path.to_string(),
         game_date: format!("{:04}-{:02}-{:02}", d.year, d.month, d.day),
         save_version: save.save_version.clone(),
-        research_speed: save.research_speed.unwrap_or(1.0),
+        research_speed: research.research_speed,
         scenario_inferred: save.scenario_inferred,
         modded: save.modded,
         imported: now(),
-        progress,
-        available: save.available_projects.iter().map(|n| project(n)).collect(),
+        progress: research
+            .points
+            .into_iter()
+            .map(|p| SaveProgress {
+                key: p.key,
+                points: p.points,
+                active: p.active,
+            })
+            .collect(),
+        available: research.unlocked,
     };
     let mut campaign = into.unwrap_or_else(|| {
         let texts = b.texts(lang).ok();
@@ -210,7 +179,7 @@ pub fn import_save(b: &Backend, lang: &str, path: &str, into: Option<Campaign>) 
             ..Campaign::default()
         }
     });
-    campaign.completed = counts.into_iter().map(|(key, count)| Completion { key, count }).collect();
+    campaign.completed = research.completed.into_iter().map(|(key, count)| Completion { key, count }).collect();
     campaign.save = Some(link);
     Ok(campaign)
 }

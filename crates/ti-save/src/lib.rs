@@ -75,7 +75,7 @@ pub struct ProjectSlot {
 }
 
 /// The human player's research state in one save.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Save {
     /// The player's `TIFactionTemplate` name, e.g. `ResistCouncil`.
     pub faction: String,
