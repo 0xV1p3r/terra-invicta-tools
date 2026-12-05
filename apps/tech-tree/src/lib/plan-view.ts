@@ -1,0 +1,200 @@
+// What the frontend shows of the active campaign's plan: statuses, step numbers, goals,
+// completion counts, the names and kinds of research the plan mentions, and the planner
+// actions on offer, all worked out once per plan (or campaign edit) from the backend's
+// `PlanResult`. Plain TypeScript: the campaign store (`#lib/campaign.svelte.ts`) exposes one
+// as `campaign.view`, and every planner view (tree marks, hover card, plan panel, detail
+// panel, plan menu) reads it, so they word and number things the same way.
+import type {
+	Campaign,
+	EntityKey,
+	EntityKind,
+	EntityRef,
+	PlanResult,
+	PlanStatus,
+	PlanStep
+} from '#lib/api.ts';
+
+/** How each status reads, wherever it is shown (see `PlanView.label`). */
+const STATUS_LABELS: Record<PlanStatus, string> = {
+	done: 'Researched',
+	available: 'Can be researched now',
+	notUnlocked: 'Prerequisites met, but the save has not unlocked it yet',
+	locked: 'Needs other research first',
+	unobtainable: "Can't be researched in this scenario and faction"
+};
+
+/** What the planner controls (tree menu, detail panel) offer for one tech or project. */
+export interface PlanActions {
+	/** Its status in the active campaign (undefined: no campaign, no plan yet, or not research of it). */
+	status: PlanStatus | undefined;
+	/** The campaign's plan hasn't arrived yet, so the status is not known. */
+	planPending: boolean;
+	goal: boolean;
+	/** Every requirement is marked (as of a current plan), so it can be marked alone. */
+	canMark: boolean;
+	/** Some requirement is not marked: it can be marked with everything it still needs. */
+	canMarkWithPrereqs: boolean;
+	canUnmark: boolean;
+	canAddGoal: boolean;
+}
+
+/** What is left to research for a goal. */
+export interface GoalRemaining {
+	/** Research points of its plan steps and those before it (0 once researched). */
+	cost: number;
+	/** Earlier goals are not researched yet, so `cost` includes their steps too. */
+	withEarlier: boolean;
+}
+
+/** The campaign state a plan view reads besides the plan. */
+export type PlanCampaign = Pick<Campaign, 'goals' | 'completed'>;
+
+export class PlanView {
+	/** Plan of the campaign (null without a campaign, or while its first plan loads). */
+	readonly plan: PlanResult | null;
+	/** There is a campaign (its plan may still be loading). */
+	readonly hasCampaign: boolean;
+	/** Completed research. */
+	readonly done: ReadonlySet<EntityKey>;
+	/**
+	 * Research that can be researched now (status `available`). Research whose prerequisites
+	 * are met but the imported save hasn't unlocked yet (`notUnlocked`) is not in it: it can't
+	 * be started in the game, so the tree gives it no "available" ring.
+	 */
+	readonly available: ReadonlySet<EntityKey>;
+	/** The campaign's goals, in priority order. */
+	readonly goals: readonly EntityKey[];
+
+	private readonly stepIndex: ReadonlyMap<EntityKey, number>;
+	private readonly goalSet: ReadonlySet<EntityKey>;
+	private readonly counts: ReadonlyMap<EntityKey, number>;
+	private readonly refs: ReadonlyMap<EntityKey, EntityRef>;
+
+	/**
+	 * `campaign` null: no campaign (any `plan` is ignored). `plan` null with a campaign: its plan
+	 * hasn't arrived yet. Both are copied, so later edits don't leak in.
+	 */
+	constructor(plan: PlanResult | null, campaign: PlanCampaign | null) {
+		this.hasCampaign = campaign !== null;
+		this.plan = campaign ? plan : null;
+		const done = new Set<EntityKey>();
+		const available = new Set<EntityKey>();
+		for (const [key, status] of Object.entries(this.plan?.status ?? {})) {
+			if (status === 'done') done.add(key);
+			else if (status === 'available') available.add(key);
+		}
+		this.done = done;
+		this.available = available;
+		this.goals = [...(campaign?.goals ?? [])];
+		this.goalSet = new Set(this.goals);
+		this.counts = new Map((campaign?.completed ?? []).map((c) => [c.key, c.count]));
+		this.stepIndex = new Map((this.plan?.steps ?? []).map((s, i) => [s.entity.key, i]));
+		const refs = new Map<EntityKey, EntityRef>();
+		for (const s of this.plan?.steps ?? []) refs.set(s.entity.key, s.entity);
+		for (const r of this.plan?.unreachable ?? []) refs.set(r.key, r);
+		for (const c of this.plan?.choices ?? []) {
+			refs.set(c.node.key, c.node);
+			for (const o of c.options) refs.set(o.key, o);
+		}
+		this.refs = refs;
+	}
+
+	/** Status of a tech or project (undefined: no campaign, no plan yet, or not research of it). */
+	status(key: EntityKey): PlanStatus | undefined {
+		return this.plan?.status[key];
+	}
+
+	/** Its plan step, if the plan still has it to research. */
+	step(key: EntityKey): PlanStep | undefined {
+		const i = this.stepIndex.get(key);
+		return i === undefined ? undefined : this.plan?.steps[i];
+	}
+
+	/** Its step number as shown (1 = first step), if the plan still has it to research. */
+	stepNumber(key: EntityKey): number | undefined {
+		const i = this.stepIndex.get(key);
+		return i === undefined ? undefined : i + 1;
+	}
+
+	isGoal(key: EntityKey): boolean {
+		return this.goalSet.has(key);
+	}
+
+	/** Times it was completed (0: not marked). */
+	completions(key: EntityKey): number {
+		return this.counts.get(key) ?? 0;
+	}
+
+	/** How a status reads ("Researched", "Can be researched now", …), the same everywhere. */
+	label(status: PlanStatus): string {
+		return STATUS_LABELS[status];
+	}
+
+	/** Reference of research the plan mentions (steps, choices, unreachable goals). */
+	ref(key: EntityKey): EntityRef | undefined {
+		return this.refs.get(key);
+	}
+
+	/**
+	 * Kind of research, also when the plan only has its key (e.g. a researched goal): keys are
+	 * `<template>:<dataName>`, and only projects use `TIProjectTemplate`.
+	 */
+	kind(key: EntityKey): EntityKind {
+		return this.refs.get(key)?.kind ?? (key.startsWith('TIProjectTemplate:') ? 'project' : 'tech');
+	}
+
+	/**
+	 * Where it stands, in words: status, plan step and goal ("Researched ×3", "Plan step 4",
+	 * "Goal"). Leaves out `locked` and `unobtainable`, which most of the tree is.
+	 */
+	summary(key: EntityKey): string[] {
+		const out: string[] = [];
+		const status = this.status(key);
+		const count = this.completions(key);
+		if (status === 'done') out.push(count > 1 ? `Researched ×${count}` : this.label('done'));
+		else if (status === 'available' || status === 'notUnlocked') out.push(this.label(status));
+		const step = this.stepNumber(key);
+		if (step !== undefined) out.push(`Plan step ${step}`);
+		if (this.isGoal(key)) out.push('Goal');
+		return out;
+	}
+
+	/**
+	 * What is left for a goal: its steps and those before it (the plan works through goals in
+	 * order). Null for research that isn't a goal, or a goal the plan has no steps for.
+	 */
+	goalRemaining(key: EntityKey): GoalRemaining | null {
+		if (!this.isGoal(key)) return null;
+		if (this.status(key) === 'done') return { cost: 0, withEarlier: false };
+		const i = this.stepIndex.get(key);
+		if (i === undefined || !this.plan) return null;
+		const earlier = this.goals.slice(0, this.goals.indexOf(key));
+		return {
+			cost: this.plan.steps.slice(0, i + 1).reduce((sum, s) => sum + s.cost, 0),
+			withEarlier: earlier.some((g) => {
+				const s = this.status(g);
+				return s === 'available' || s === 'locked';
+			})
+		};
+	}
+
+	/**
+	 * The planner actions on offer. `current`: the plan matches the campaign as it is now (a
+	 * shown plan may predate the latest edit, e.g. a requirement just un-marked), which marking
+	 * alone needs.
+	 */
+	actions(key: EntityKey, current: boolean): PlanActions {
+		const status = this.status(key);
+		const goal = this.isGoal(key);
+		const open = status === 'available' || status === 'notUnlocked';
+		return {
+			status,
+			planPending: this.hasCampaign && this.plan === null,
+			goal,
+			canMark: current && open,
+			canMarkWithPrereqs: status === 'locked',
+			canUnmark: status === 'done',
+			canAddGoal: !goal && (open || status === 'locked')
+		};
+	}
+}

@@ -6,20 +6,16 @@
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
 	import Check from '@lucide/svelte/icons/check';
-	import Circle from '@lucide/svelte/icons/circle';
 	import CircleCheck from '@lucide/svelte/icons/circle-check';
-	import Ban from '@lucide/svelte/icons/ban';
 	import FlaskConical from '@lucide/svelte/icons/flask-conical';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
-	import Lock from '@lucide/svelte/icons/lock';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Target from '@lucide/svelte/icons/target';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import Wrench from '@lucide/svelte/icons/wrench';
 	import X from '@lucide/svelte/icons/x';
-	import Hourglass from '@lucide/svelte/icons/hourglass';
 	import type { Component } from 'svelte';
-	import type { EntityKey, EntityRef, PlanChoice, PlanStatus } from '#lib/api.ts';
+	import type { EntityKey, PlanChoice, PlanStatus } from '#lib/api.ts';
 	import { campaign } from '#lib/campaign.svelte.ts';
 	import EntityIcon from '#lib/components/detail/EntityIcon.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
@@ -39,34 +35,24 @@
 		statValue,
 		subHeading
 	} from '#lib/components/styles.ts';
-	import { planUi, researchKind } from './plan-ui.svelte.ts';
+	import { planUi, STATUS_ICONS } from './plan-ui.svelte.ts';
 
 	const AUTO = '__auto__';
 	/** Research-next rows shown per kind before "Show all". */
 	const NEXT_PREVIEW = 5;
 
-	const plan = $derived(campaign.plan);
+	/** The plan as shown: statuses, steps, names and kinds of what it mentions. */
+	const view = $derived(campaign.view);
+	const plan = $derived(view.plan);
 	const active = $derived(campaign.active);
-	const goals = $derived(active?.goals ?? []);
+	const goals = $derived(view.goals);
 
-	/** Names of the research the plan mentions; finished goals only have a key. */
-	const refs = $derived.by(() => {
-		// Rebuilt whole on every plan, never mutated afterwards.
-		// eslint-disable-next-line svelte/prefer-svelte-reactivity
-		const out = new Map<EntityKey, EntityRef>();
-		for (const s of plan?.steps ?? []) out.set(s.entity.key, s.entity);
-		for (const r of plan?.unreachable ?? []) out.set(r.key, r);
-		for (const c of plan?.choices ?? []) {
-			out.set(c.node.key, c.node);
-			for (const o of c.options) out.set(o.key, o);
-		}
-		return out;
-	});
-	const nameOf = (key: EntityKey) => refs.get(key)?.name ?? readableKey(key);
+	/** Finished goals only have a key. */
+	const nameOf = (key: EntityKey) => view.ref(key)?.name ?? readableKey(key);
 
 	const next = $derived.by(() => {
 		const steps = (plan?.next ?? []).flatMap((key) => {
-			const step = campaign.step(key);
+			const step = view.step(key);
 			return step ? [step] : [];
 		});
 		return {
@@ -76,20 +62,8 @@
 	});
 	let showAll = $state<Record<'tech' | 'project', boolean>>({ tech: false, project: false });
 
-	const STATUS: Record<PlanStatus, { label: string; icon: Component }> = {
-		done: { label: 'Researched', icon: CircleCheck },
-		available: { label: 'Available now', icon: Circle },
-		notUnlocked: {
-			label:
-				'Prerequisites met, but the save has not unlocked it yet (unlock roll or other condition)',
-			icon: Hourglass
-		},
-		locked: { label: 'Needs earlier steps', icon: Lock },
-		unobtainable: { label: "Can't be researched in this scenario and faction", icon: Ban }
-	};
-
 	function navigate(key: EntityKey) {
-		app.navigate({ key, kind: refs.get(key)?.kind ?? researchKind(key) });
+		app.navigate({ key, kind: view.kind(key) });
 	}
 
 	function choiceLabel(c: PlanChoice) {
@@ -125,7 +99,7 @@
 {/snippet}
 
 {#snippet entityName(key: EntityKey)}
-	{@const ref = refs.get(key)}
+	{@const ref = view.ref(key)}
 	<Button
 		variant="link"
 		class="h-auto min-w-0 justify-start gap-1.5 px-1 py-0.5 text-left font-medium text-foreground hover:bg-accent"
@@ -137,11 +111,12 @@
 {/snippet}
 
 {#snippet statusIcon(status: PlanStatus | undefined)}
-	{@const info = status ? STATUS[status] : null}
-	{#if info}
-		<span title={info.label} class="grid size-4 shrink-0 place-items-center text-muted-foreground">
-			<info.icon class="size-3.5 {status === 'available' ? 'fill-current text-foreground' : ''}" />
-			<span class="sr-only">{info.label}</span>
+	{#if status}
+		{@const Icon = STATUS_ICONS[status]}
+		{@const label = view.label(status)}
+		<span title={label} class="grid size-4 shrink-0 place-items-center text-muted-foreground">
+			<Icon class="size-3.5 {status === 'available' ? 'fill-current text-foreground' : ''}" />
+			<span class="sr-only">{label}</span>
 		</span>
 	{:else}
 		<span class="size-4 shrink-0" aria-hidden="true"></span>
@@ -290,7 +265,7 @@
 				{#if goals.length}
 					<ol class="grid gap-0.5">
 						{#each goals as key, i (key)}
-							{@const status = campaign.status(key)}
+							{@const status = view.status(key)}
 							<li class="flex min-w-0 items-center gap-1">
 								{@render rowStart(i + 1, status)}
 								<span class="flex min-w-0 flex-1 {status === 'done' ? 'opacity-60' : ''}"
@@ -356,9 +331,8 @@
 								</h4>
 								<ul class="grid gap-0.5">
 									{#each showAll[group.kind] ? rows : rows.slice(0, NEXT_PREVIEW) as step (step.entity.key)}
-										{@const index = campaign.stepIndex.get(step.entity.key)}
 										<li class="flex min-w-0 items-center gap-1">
-											{@render rowStart(index === undefined ? undefined : index + 1, step.status)}
+											{@render rowStart(view.stepNumber(step.entity.key), step.status)}
 											<span class="flex min-w-0 flex-1">{@render entityName(step.entity.key)}</span>
 											{@render markers(step.goal, step.active)}
 											{@render cost(
@@ -435,7 +409,7 @@
 							</li>
 						{/each}
 					</ol>
-				{:else if goals.length && goals.every((key) => campaign.status(key) === 'done')}
+				{:else if goals.length && goals.every((key) => view.status(key) === 'done')}
 					<p class="mt-4 flex items-center gap-2 text-muted-foreground">
 						<CircleCheck class="size-4" /> All goals are researched.
 					</p>

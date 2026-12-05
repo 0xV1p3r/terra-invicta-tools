@@ -24,7 +24,6 @@
 	import { app } from '#lib/state.svelte.ts';
 	import CategoryIcon from './CategoryIcon.svelte';
 	import { cachedDetail, loadDetail } from './hover-detail';
-	import { statusLabels } from './plan-marks';
 	import type { SceneNode } from './scene';
 
 	let {
@@ -94,20 +93,11 @@
 		detail?.totalCost != null && detail.totalCost !== (detail.researchCost ?? node.item.cost)
 	);
 	/** Where the research stands in the active campaign (plan page only). */
-	const status = $derived(app.planning ? campaign.status(node.key) : undefined);
+	const status = $derived(app.planning ? campaign.view.status(node.key) : undefined);
 	const StatusIcon = $derived(
 		status === 'done' ? CircleCheck : status === 'available' ? CircleDot : Target
 	);
-	const planStatus = $derived(
-		app.planning
-			? statusLabels(
-					status,
-					campaign.stepIndex.get(node.key),
-					campaign.isGoal(node.key),
-					campaign.completions(node.key)
-				).join(' · ')
-			: ''
-	);
+	const planStatus = $derived(app.planning ? campaign.view.summary(node.key).join(' · ') : '');
 	const unlockGroups = $derived.by(() => {
 		const groups: Partial<Record<UnlockKind, UnlockItem[]>> = {};
 		for (const u of detail?.unlocks ?? []) (groups[u.kind] ??= []).push(u);

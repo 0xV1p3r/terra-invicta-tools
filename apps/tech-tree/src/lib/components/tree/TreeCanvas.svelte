@@ -27,10 +27,9 @@
 	import { settings } from '#lib/settings.svelte.ts';
 	import { app } from '#lib/state.svelte.ts';
 	import { Camera, type View as CameraView } from './camera';
-	import { FLAGS } from './flags';
+	import { CHECK_GLYPH, FLAGS, GOAL_GLYPH } from './flags';
 	import HoverCard from './HoverCard.svelte';
 	import MiniMap from './MiniMap.svelte';
-	import { CHECK_GLYPH, GOAL_GLYPH, planMarks, statusLabels } from './plan-marks';
 	import PlanMenu, { type MenuTarget } from './PlanMenu.svelte';
 	import { DETAIL_ZOOM, readTheme, render, type Theme } from './render';
 	import { buildScene, nodeAt, type SceneNode } from './scene';
@@ -90,11 +89,7 @@
 	const requestKey = $derived(JSON.stringify(request));
 
 	/** The active campaign's statuses, steps and goals for the renderer (plan page only). */
-	const marks = $derived(
-		app.planning && campaign.active && campaign.plan
-			? planMarks(campaign.plan, campaign.active.goals)
-			: null
-	);
+	const marks = $derived(app.planning && campaign.view.plan ? campaign.view : null);
 	/** The "Completed" filter is off: completed research is hidden or dimmed like non-matches. */
 	const completedOut = $derived(marks !== null && !settings.showCompleted && view.kind === 'full');
 	const filtersOn = $derived(filtered && app.filtersActive);
@@ -459,9 +454,9 @@
 			} else if (filtersOn) {
 				// Hidden by the filters: show everything, focus once the full tree is loaded.
 				app.clearFilters();
-			} else if (view.kind === 'path' && campaign.status(focus)) {
+			} else if (view.kind === 'path' && campaign.view.status(focus)) {
 				// Not on the plan's path: show the whole tree, focus once it is loaded.
-				app.setPlanView('full');
+				app.setPlanCanvas('full');
 			} else {
 				app.focus = null;
 			}
@@ -732,15 +727,7 @@
 		// The same flags and dimming the card shows, in words.
 		const notes = n.flags.map((f) => f.label);
 		if (matches && !matches.has(n.key)) notes.push('Outside the active filters');
-		if (marks)
-			notes.push(
-				...statusLabels(
-					marks.status[n.key],
-					campaign.stepIndex.get(n.key),
-					marks.goals.has(n.key),
-					campaign.completions(n.key)
-				)
-			);
+		if (marks) notes.push(...marks.summary(n.key));
 		return [`${n.item.name}, ${n.kind}, ${category}, cost ${n.cost}`, ...notes].join('. ');
 	});
 
@@ -1001,7 +988,7 @@
 						variant="outline"
 						size="sm"
 						class="pointer-events-auto"
-						onclick={() => app.setPlanView('full')}
+						onclick={() => app.setPlanCanvas('full')}
 					>
 						Show the full tree
 					</Button>

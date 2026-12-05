@@ -2,14 +2,8 @@
 // The backend computes statuses and plans (src-tauri/src/campaigns.rs); this keeps the
 // campaign being edited, saves every change and refetches the plan.
 import { untrack } from 'svelte';
-import {
-	api,
-	type Campaign,
-	type EntityKey,
-	type PlanResult,
-	type PlanStatus,
-	type PlanStep
-} from '#lib/api.ts';
+import { api, type Campaign, type EntityKey, type PlanResult } from '#lib/api.ts';
+import { PlanView, type PlanActions } from '#lib/plan-view.ts';
 import { app } from '#lib/state.svelte.ts';
 
 const ACTIVE_KEY = 'ti-tech-tree:campaign';
@@ -20,21 +14,6 @@ function loadActive(): string | null {
 	} catch {
 		return null;
 	}
-}
-
-/** What the planner controls (tree menu, detail panel) offer for one tech or project. */
-export interface PlanActions {
-	/** Its status in the active campaign (undefined: no campaign, no plan yet, or not research of it). */
-	status: PlanStatus | undefined;
-	/** The campaign's plan hasn't arrived yet, so the status is not known. */
-	planPending: boolean;
-	goal: boolean;
-	/** Every requirement is marked (as of a current plan), so it can be marked alone. */
-	canMark: boolean;
-	/** Some requirement is not marked: it can be marked with everything it still needs. */
-	canMarkWithPrereqs: boolean;
-	canUnmark: boolean;
-	canAddGoal: boolean;
 }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -49,14 +28,11 @@ class CampaignState {
 	loading = $state(false);
 	error = $state<string | null>(null);
 
-	/** Plan step position (0-based) by key, for badges on the tree. */
-	stepIndex = $derived.by(() => {
-		// Rebuilt whole on every plan, never mutated afterwards.
-		// eslint-disable-next-line svelte/prefer-svelte-reactivity
-		const out = new Map<EntityKey, number>();
-		this.plan?.steps.forEach((s, i) => out.set(s.entity.key, i));
-		return out;
-	});
+	/**
+	 * The active campaign's plan as the views show it (statuses, steps, goals, labels); empty
+	 * without a campaign. Rebuilt on every plan and campaign edit.
+	 */
+	view = $derived(new PlanView(this.plan, this.active));
 
 	/**
 	 * The plan matches the campaign as it is now: shown plans stay up while a newer one loads, so
@@ -70,37 +46,9 @@ class CampaignState {
 		return this.list?.find((c) => c.id === this.activeId) ?? null;
 	}
 
-	/** Status of a tech or project in the active campaign (undefined without one). */
-	status(key: EntityKey): PlanStatus | undefined {
-		return this.active ? this.plan?.status[key] : undefined;
-	}
-
-	step(key: EntityKey): PlanStep | undefined {
-		const i = this.stepIndex.get(key);
-		return i === undefined ? undefined : this.plan?.steps[i];
-	}
-
+	/** The planner actions on offer for a tech or project (see `PlanView.actions`). */
 	actionsFor(key: EntityKey): PlanActions {
-		const status = this.status(key);
-		const goal = this.isGoal(key);
-		const open = status === 'available' || status === 'notUnlocked';
-		return {
-			status,
-			planPending: this.active !== null && this.plan === null,
-			goal,
-			canMark: this.planCurrent && open,
-			canMarkWithPrereqs: status === 'locked',
-			canUnmark: status === 'done',
-			canAddGoal: !goal && (open || status === 'locked')
-		};
-	}
-
-	completions(key: EntityKey): number {
-		return this.active?.completed.find((c) => c.key === key)?.count ?? 0;
-	}
-
-	isGoal(key: EntityKey): boolean {
-		return this.active?.goals.includes(key) ?? false;
+		return this.view.actions(key, this.planCurrent);
 	}
 
 	async load() {
