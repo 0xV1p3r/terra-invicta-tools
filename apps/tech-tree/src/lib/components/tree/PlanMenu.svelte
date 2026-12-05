@@ -47,28 +47,23 @@
 		const { x, y } = shown ?? { x: 0, y: 0 };
 		return { getBoundingClientRect: () => new DOMRect(x, y, 0, 0) };
 	});
-	const status = $derived(shown ? campaign.status(shown.key) : undefined);
-	const goal = $derived(shown ? campaign.isGoal(shown.key) : false);
-	/** The campaign's plan hasn't arrived yet, so the status is not known. */
-	const planPending = $derived(campaign.active !== null && campaign.plan === null);
-	/** Every requirement is marked, so marking it alone keeps the campaign consistent. */
-	const markable = $derived(
-		campaign.planCurrent && (status === 'available' || status === 'notUnlocked')
-	);
+	const actions = $derived(shown ? campaign.actionsFor(shown.key) : null);
+	const status = $derived(actions?.status);
 
+	/** Un-marking awaiting confirmation; `lost` is a preview (the backend works it out again). */
 	let pending = $state.raw<{ key: EntityKey; name: string; lost: string[] } | null>(null);
 
 	async function unmark(key: EntityKey, name: string) {
 		const lost = await campaign.dependentsLost(key);
 		if (lost === null) return; // the store reports the error
-		if (!lost.length) await campaign.unmark([key]);
+		if (!lost.length) await campaign.unmark(key);
 		else pending = { key, name, lost };
 	}
 
 	async function confirmUnmark() {
 		const c = pending;
 		pending = null;
-		if (c) await campaign.unmark([c.key, ...c.lost]);
+		if (c) await campaign.unmark(c.key);
 	}
 
 	const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -103,7 +98,7 @@
 			{:else}
 				{#if status === undefined}
 					<!-- Unknown status: offer nothing that could mark research its requirements lack. -->
-					{#if planPending}
+					{#if actions?.planPending}
 						<DropdownMenu.Item disabled>
 							{#if campaign.loading}<LoaderCircle class="animate-spin" /> Loading plan…{:else}Plan
 								unavailable{/if}
@@ -111,7 +106,7 @@
 					{:else}
 						<DropdownMenu.Item disabled>Not part of this campaign's research</DropdownMenu.Item>
 					{/if}
-				{:else if status === 'done'}
+				{:else if actions?.canUnmark}
 					<DropdownMenu.Item onSelect={() => unmark(key, name)}>
 						<Undo2 /> Un-mark
 					</DropdownMenu.Item>
@@ -119,21 +114,21 @@
 					<DropdownMenu.Item disabled>Not obtainable in this campaign</DropdownMenu.Item>
 				{:else}
 					<!-- Like the detail panel: research with unmarked requirements is marked with them. -->
-					<DropdownMenu.Item disabled={!markable} onSelect={() => campaign.markDone(key)}>
+					<DropdownMenu.Item disabled={!actions?.canMark} onSelect={() => campaign.markDone(key)}>
 						<Check /> Mark researched
 					</DropdownMenu.Item>
-					{#if status === 'locked'}
+					{#if actions?.canMarkWithPrereqs}
 						<DropdownMenu.Item onSelect={() => campaign.markDone(key, true)}>
 							<CheckCheck /> Mark researched with prerequisites
 						</DropdownMenu.Item>
 					{/if}
 				{/if}
-				{#if goal}
+				{#if actions?.goal}
 					<DropdownMenu.Separator />
 					<DropdownMenu.Item onSelect={() => campaign.removeGoal(key)}>
 						<X /> Remove goal
 					</DropdownMenu.Item>
-				{:else if status === 'available' || status === 'notUnlocked' || status === 'locked'}
+				{:else if actions?.canAddGoal}
 					<DropdownMenu.Separator />
 					<DropdownMenu.Item onSelect={() => campaign.addGoal(key)}>
 						<Target /> Add as goal

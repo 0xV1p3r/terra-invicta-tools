@@ -7,19 +7,22 @@ use std::sync::Arc;
 use ti_data::{EntityId, Picks, Planner, Progress, Status, Texts, View, model};
 
 use crate::commands::{GraphLayout, build_graph};
-use crate::dto::{Campaign, PlanChoice, PlanResult, PlanStatus, PlanStep, ScopeArgs, TreeGraph};
+use crate::dto::{Campaign, Completion, PlanChoice, PlanResult, PlanStatus, PlanStep, ScopeArgs, TreeGraph};
 use crate::error::{CmdError, CmdResult};
 use crate::refs::{self, entity_ref};
 use crate::scope;
 use crate::state::Backend;
 
 /// One campaign planned in its scenario and faction. Built once per command; every answer
-/// (statuses, plan, path, marking) comes from the same resolved state.
+/// (statuses, plan, path, marking) comes from the same resolved state. Marking and un-marking
+/// return the edited campaign and keep it consistent: nothing stays completed without its
+/// requirements.
 pub struct CampaignPlan<'d> {
     view: View<'d>,
     texts: Arc<Texts>,
     spoilers: Arc<HashSet<EntityId>>,
     state: Resolved,
+    campaign: Campaign,
 }
 
 /// The campaign's state resolved against its scope.
@@ -50,7 +53,13 @@ impl<'d> CampaignPlan<'d> {
 
     fn new(view: View<'d>, texts: Arc<Texts>, spoilers: Arc<HashSet<EntityId>>, campaign: &Campaign) -> Self {
         let state = resolve(&view, campaign);
-        Self { view, texts, spoilers, state }
+        Self {
+            view,
+            texts,
+            spoilers,
+            state,
+            campaign: campaign.clone(),
+        }
     }
 
     fn planner(&self) -> Planner<'_, 'd> {
@@ -182,10 +191,43 @@ impl<'d> CampaignPlan<'d> {
             .collect())
     }
 
-    /// Completed research that loses a requirement when `key` is no longer completed (not `key`).
+    /// Completed research that loses a requirement when `key` is no longer completed (not `key`):
+    /// what [`CampaignPlan::unmark`] un-marks with it.
     pub fn dependents_lost(&self, key: &str) -> CmdResult<Vec<String>> {
         let lost = self.planner().dependents_lost(self.id(key)?);
         Ok(lost.into_iter().map(|id| refs::key(&self.view, id)).collect())
+    }
+
+    /// The campaign with `key` marked completed (unchanged if it already is). Without
+    /// `with_prereqs` every requirement must be completed already; with it, everything `key`
+    /// still needs is marked too.
+    pub fn mark(&self, key: &str, with_prereqs: bool) -> CmdResult<Campaign> {
+        let id = self.id(key)?;
+        let keys = match self.planner().status(id) {
+            Status::Done => Vec::new(),
+            Status::Available => vec![refs::key(&self.view, id)],
+            Status::Locked if with_prereqs => self.up_to(key)?,
+            Status::Locked => return Err(CmdError::msg(format!("{key} needs research that is not marked yet"))),
+            Status::Unobtainable => return Err(CmdError::msg(format!("{key} can't be researched in this campaign"))),
+        };
+        let mut campaign = self.campaign.clone();
+        for key in keys {
+            if !campaign.completed.iter().any(|c| c.key == key) {
+                campaign.completed.push(Completion { key, count: 1 });
+            }
+        }
+        Ok(campaign)
+    }
+
+    /// The campaign with `key` no longer completed, nor the completed research that loses a
+    /// requirement through it (as of this campaign, not an earlier [`CampaignPlan::dependents_lost`]).
+    pub fn unmark(&self, key: &str) -> CmdResult<Campaign> {
+        let id = self.id(key)?;
+        let mut drop = self.planner().dependents_lost(id);
+        drop.insert(id);
+        let mut campaign = self.campaign.clone();
+        campaign.completed.retain(|c| research(&self.view, &c.key).is_none_or(|id| !drop.contains(&id)));
+        Ok(campaign)
     }
 }
 
@@ -245,7 +287,7 @@ mod tests {
 
     use super::*;
     use crate::commands::tests::backend;
-    use crate::dto::{Completion, PlanPick, SaveLink, SaveProgress};
+    use crate::dto::{PlanPick, SaveLink, SaveProgress};
 
     fn tech(name: &str, cost: f64, prereqs: &[&str]) -> serde_json::Value {
         json!({"dataName": name, "researchCost": cost, "prereqs": prereqs})
@@ -355,6 +397,32 @@ mod tests {
         assert!(p.dependents_lost(C).unwrap().is_empty());
     }
 
+    fn keys(c: &Campaign) -> Vec<(&str, u32)> {
+        c.completed.iter().map(|c| (c.key.as_str(), c.count)).collect()
+    }
+
+    #[test]
+    fn mark_keeps_requirements_and_unmark_cascades() {
+        let ds = small();
+        let mut c = campaign();
+        c.completed = completed(&[("TITechTemplate:Gone", 1)]);
+        // G is locked: alone it is refused, with prerequisites its chain comes along
+        assert!(plan(&ds, &c).mark(G, false).is_err());
+        let marked = plan(&ds, &c).mark(G, true).unwrap();
+        assert_eq!(keys(&marked), [("TITechTemplate:Gone", 1), (A, 1), (B, 1), (G, 1)]);
+        let marked = plan(&ds, &marked).mark(R, false).unwrap();
+        assert_eq!(plan(&ds, &marked).mark(R, true).unwrap(), marked, "already done");
+
+        // un-marking A drops everything that needs it; unknown keys stay
+        let mut repeated = marked.clone();
+        repeated.completed.last_mut().unwrap().count = 3;
+        let p = plan(&ds, &repeated);
+        assert_eq!(p.dependents_lost(A).unwrap(), [B, G, R]);
+        assert_eq!(keys(&p.unmark(A).unwrap()), [("TITechTemplate:Gone", 1)]);
+        assert_eq!(keys(&p.unmark(G).unwrap()), [("TITechTemplate:Gone", 1), (A, 1), (B, 1), (R, 3)]);
+        assert!(p.unmark("TITechTemplate:Gone").is_err());
+    }
+
     fn real_campaign(b: &Backend) -> Campaign {
         let s = b.ds.scenarios().iter().find(|s| s.data_name == "2026Scenario").expect("2026 scenario");
         Campaign {
@@ -396,12 +464,16 @@ mod tests {
         assert_eq!(path.total_cost, plan.tech_cost + plan.project_cost);
 
         // marking everything up to the goal empties the plan
-        c.completed = up_to.iter().map(|k| Completion { key: k.clone(), count: 1 }).collect();
+        let c = p.mark(goal, true).unwrap();
+        assert_eq!(c.completed.iter().map(|c| &c.key).collect::<Vec<_>>(), up_to.iter().collect::<Vec<_>>());
         let p = CampaignPlan::open(&b, "en", &c).unwrap();
         let plan = p.result();
         assert!(plan.steps.is_empty());
         assert_eq!(plan.status[goal], PlanStatus::Done);
+        // un-marking the first step un-marks the goal too
         let first = &up_to[0];
         assert!(p.dependents_lost(first).unwrap().iter().any(|k| k == goal));
+        let c = p.unmark(first).unwrap();
+        assert!(!c.completed.iter().any(|x| x.key == *goal || x.key == *first));
     }
 }

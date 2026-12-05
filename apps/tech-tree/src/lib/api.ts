@@ -206,10 +206,19 @@ const tauriApi = {
 	/** The plan's path (the research still needed for the goals) laid out as a tree. */
 	getPlanGraph: (lang: string, campaign: Campaign, mergeEdges = true) =>
 		invoke<TreeGraph>('get_plan_graph', { lang, campaign, mergeEdges }),
-	/** Keys to mark completed for "researched up to here" (`key` last). */
-	planUpTo: (lang: string, campaign: Campaign, key: EntityKey) =>
-		invoke<EntityKey[]>('plan_up_to', { lang, campaign, key }),
-	/** Completed research that loses a requirement when `key` is un-marked (not `key`). */
+	/**
+	 * The campaign with `key` marked completed; `withPrereqs` also marks everything it still
+	 * needs (without it, research lacking a requirement is refused). Not saved yet.
+	 */
+	planMark: (lang: string, campaign: Campaign, key: EntityKey, withPrereqs = false) =>
+		invoke<Campaign>('plan_mark', { lang, campaign, key, withPrereqs }),
+	/**
+	 * The campaign with `key` un-marked, and the completed research that loses a requirement
+	 * through it (worked out on `campaign`). Not saved yet.
+	 */
+	planUnmark: (lang: string, campaign: Campaign, key: EntityKey) =>
+		invoke<Campaign>('plan_unmark', { lang, campaign, key }),
+	/** What `planUnmark` would un-mark besides `key`, for confirming it. */
 	planDependentsLost: (lang: string, campaign: Campaign, key: EntityKey) =>
 		invoke<EntityKey[]>('plan_dependents_lost', { lang, campaign, key }),
 	/** The game's save folder, if found. */
@@ -483,7 +492,15 @@ const mockApi: typeof tauriApi = {
 		return { ...plan, status: { ...plan.status, ...Object.fromEntries(done) } };
 	},
 	getPlanGraph: () => fixture<TreeGraph>('plan-graph'),
-	planUpTo: async (_lang, _campaign, key) => [key],
+	// No planner in mock mode: marking edits `key` alone.
+	planMark: async (_lang, campaign, key) =>
+		campaign.completed.some((c) => c.key === key)
+			? campaign
+			: { ...campaign, completed: [...campaign.completed, { key, count: 1 }] },
+	planUnmark: async (_lang, campaign, key) => ({
+		...campaign,
+		completed: campaign.completed.filter((c) => c.key !== key)
+	}),
 	planDependentsLost: async () => []
 };
 
