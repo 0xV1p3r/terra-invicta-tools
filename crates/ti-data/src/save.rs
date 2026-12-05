@@ -78,10 +78,14 @@ impl SaveResearch {
     }
 }
 
-/// Campaign research speed (costs are divided by it) from the save's multiplier: 1 when absent,
-/// and always positive.
+/// Slowest research speed taken from a save; anything slower (or not a number) is unusable and
+/// counts as the normal speed, so remaining costs stay finite.
+const MIN_RESEARCH_SPEED: f64 = 1e-3;
+
+/// Campaign research speed (costs are divided by it) from the save's multiplier: 1 when absent
+/// or unusable (not finite, or below `MIN_RESEARCH_SPEED`).
 pub fn research_speed(multiplier: Option<f64>) -> f64 {
-    multiplier.unwrap_or(1.0).max(f64::MIN_POSITIVE)
+    multiplier.filter(|m| m.is_finite() && *m >= MIN_RESEARCH_SPEED).unwrap_or(1.0)
 }
 
 /// `template`'s `name` when it is research of the view.
@@ -204,8 +208,11 @@ mod tests {
         assert_eq!(r.research_speed, 2.0);
 
         assert_eq!(research_speed(None), 1.0);
-        assert_eq!(research_speed(Some(0.0)), f64::MIN_POSITIVE);
-        assert_eq!(research_speed(Some(-3.0)), f64::MIN_POSITIVE);
-        assert_eq!(research_speed(Some(f64::NAN)), f64::MIN_POSITIVE);
+        for unusable in [0.0, -3.0, f64::NAN, f64::INFINITY, f64::MIN_POSITIVE] {
+            assert_eq!(research_speed(Some(unusable)), 1.0, "{unusable}");
+        }
+        assert_eq!(research_speed(Some(0.5)), 0.5);
+        // The largest cost stays finite at the slowest usable speed.
+        assert!((f64::from(u32::MAX) / research_speed(Some(MIN_RESEARCH_SPEED))).is_finite());
     }
 }
