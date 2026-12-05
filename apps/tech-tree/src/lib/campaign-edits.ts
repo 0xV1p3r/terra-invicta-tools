@@ -36,7 +36,9 @@ export class CampaignEdits {
 		return this.enqueue(id, async () => {
 			const current = this.target.get(id);
 			if (!current) return null;
-			const edited = await edit(current);
+			// The edit gets its own copy: one that changes it in place and then fails must not
+			// change the campaign shown again on failure.
+			const edited = await edit(structuredClone(current));
 			if (!edited) return null;
 			this.target.show(edited);
 			try {

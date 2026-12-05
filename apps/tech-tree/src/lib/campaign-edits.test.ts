@@ -93,4 +93,24 @@ describe('CampaignEdits', () => {
 		expect((await next)?.goals).toEqual([]);
 		expect(shown().get('c1')?.name).toBe('Renamed');
 	});
+
+	it('rolls back an edit that changed the campaign in place before its save failed', async () => {
+		// A target whose `get` hands out the shown campaign itself, not a copy.
+		let shown: Campaign = structuredClone(sample);
+		const edits = new CampaignEdits({
+			get: () => shown,
+			show: (c) => (shown = c),
+			save: async () => {
+				throw 'disk full';
+			},
+			remove: async () => {}
+		});
+		await expect(
+			edits.edit('c1', (c) => {
+				c.goals.push('TITechTemplate:A');
+				return c;
+			})
+		).rejects.toBe('disk full');
+		expect(shown.goals).toEqual([]);
+	});
 });
