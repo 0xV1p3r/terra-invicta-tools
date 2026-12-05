@@ -151,10 +151,10 @@ describe('planInputKey', () => {
 		save: null,
 		updated: 1
 	};
-	const key = planInputKey(c, 'en');
+	const key = planInputKey(c, 'en', 0);
 
 	it('ignores the name and save time', () => {
-		expect(planInputKey({ ...c, name: 'Renamed', updated: 2 }, 'en')).toBe(key);
+		expect(planInputKey({ ...c, name: 'Renamed', updated: 2 }, 'en', 0)).toBe(key);
 	});
 
 	it('changes with the research state, scope, imported save and language', () => {
@@ -167,8 +167,13 @@ describe('planInputKey', () => {
 			{ ...c, picks: [{ node: 't:5', group: 0, option: 't:4' }] },
 			{ ...c, save: { path: 'x.gz' } as Campaign['save'] }
 		];
-		for (const other of changed) expect(planInputKey(other, 'en')).not.toBe(key);
-		expect(planInputKey(c, 'de')).not.toBe(key);
-		expect(planInputKey(null, 'en')).not.toBe(key);
+		for (const other of changed) expect(planInputKey(other, 'en', 0)).not.toBe(key);
+		expect(planInputKey(c, 'de', 0)).not.toBe(key);
+		expect(planInputKey(null, 'en', 0)).not.toBe(key);
+	});
+
+	it('changes with the loaded data, with or without a campaign', () => {
+		expect(planInputKey(c, 'en', 1)).not.toBe(key);
+		expect(planInputKey(null, 'en', 1)).not.toBe(planInputKey(null, 'en', 0));
 	});
 });

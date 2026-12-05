@@ -24,7 +24,6 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { canvasControl } from '#lib/components/styles.ts';
-	import { planInputKey } from '#lib/plan-view.ts';
 	import { settings } from '#lib/settings.svelte.ts';
 	import { app } from '#lib/state.svelte.ts';
 	import { Camera, type View as CameraView } from './camera';
@@ -53,7 +52,7 @@
 					kind: 'path' as const,
 					campaign: campaign.activeId,
 					// The path is refetched with the plan (its total is the plan's remaining cost).
-					plan: planInputKey(campaign.active, app.scope.lang),
+					plan: campaign.planInput,
 					mergeEdges: settings.mergeLinks
 				}
 			: view.kind === 'subtree'

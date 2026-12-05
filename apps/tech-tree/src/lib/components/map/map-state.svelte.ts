@@ -1,5 +1,6 @@
 // UI state of the solar system map shared by its canvas and header controls (Svelte 5 runes).
 import type { ResourceRating, SolarSystem, SpaceBodyInfo, SpaceResource } from '#lib/api.ts';
+import { onDataChanged } from '#lib/data.svelte.ts';
 import { buildIndex, type ItemType, type SolarIndex } from './scene';
 
 export const ITEM_TYPES: ItemType[] = [
@@ -64,6 +65,16 @@ class MapState {
 		this.habSitesOnly = false;
 		this.minRatings = {};
 	}
+
+	/** Forget the old data's system and date (on a data switch); the filters stay. */
+	reset() {
+		this.data = null;
+		this.playing = false;
+		this.time = NaN;
+		this.start = NaN;
+	}
 }
 
 export const mapState = new MapState();
+
+onDataChanged(() => mapState.reset());

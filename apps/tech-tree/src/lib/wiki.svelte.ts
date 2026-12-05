@@ -1,4 +1,5 @@
 import type { EntityKey, WikiSection } from '#lib/api.ts';
+import { onDataChanged } from '#lib/data.svelte.ts';
 import { templateLabel } from '#lib/format.ts';
 class WikiState {
 	reset() {
@@ -87,3 +88,5 @@ class WikiState {
 	}
 }
 export const wiki = new WikiState();
+
+onDataChanged(() => wiki.reset());

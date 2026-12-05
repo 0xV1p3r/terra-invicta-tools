@@ -2,6 +2,7 @@
 // The backend computes statuses and plans (src-tauri/src/campaigns.rs); this keeps the
 // campaign being edited, saves every change and refetches the plan.
 import { api, type Campaign, type EntityKey, type PlanResult } from '#lib/api.ts';
+import { dataRevision } from '#lib/data.svelte.ts';
 import { planInputKey, PlanView, type PlanActions } from '#lib/plan-view.ts';
 import { chosenScope } from '#lib/scope.svelte.ts';
 
@@ -59,6 +60,14 @@ class CampaignState {
 	get scope(): PlanScope | null {
 		const { scenario, faction } = this;
 		return scenario && faction ? { scenario, faction } : null;
+	}
+
+	/**
+	 * Key of what the active campaign's plan depends on (see `planInputKey`), including the
+	 * loaded data: the plan is refetched when it changes.
+	 */
+	get planInput(): string {
+		return planInputKey(this.active, chosenScope.current.lang, dataRevision.current);
 	}
 
 	/** The planner actions on offer for a tech or project (see `PlanView.actions`). */
@@ -256,7 +265,7 @@ class CampaignState {
 
 	private planToken = 0;
 
-	/** Refetch the plan of the active campaign (called by the effect below). */
+	/** Refetch the plan of the active campaign (called by the effect below, on `planInput` changes). */
 	async refresh(c: Campaign | null, lang: string) {
 		const token = ++this.planToken;
 		if (!c || !c.id) {
@@ -280,15 +289,15 @@ class CampaignState {
 
 export const campaign = new CampaignState();
 
-// Refetch the plan whenever what it depends on changes (see `planInputKey`).
+// Refetch the plan whenever what it depends on changes (see `planInput`): an edit, the
+// language, or a data switch (same campaign, new build: statuses and steps may differ).
 let planInput = '';
 $effect.root(() => {
 	$effect(() => {
-		const c = campaign.active;
-		const lang = chosenScope.current.lang;
-		const input = planInputKey(c, lang);
+		const input = campaign.planInput;
 		if (input === planInput) return;
 		planInput = input;
-		void campaign.refresh(c && $state.snapshot(c), lang);
+		const c = campaign.active;
+		void campaign.refresh(c && $state.snapshot(c), chosenScope.current.lang);
 	});
 });
