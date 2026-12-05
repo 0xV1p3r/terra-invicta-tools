@@ -911,8 +911,9 @@
 							<dt>
 								<kbd
 									class="rounded border bg-muted px-1.5 py-0.5 font-sans text-xs whitespace-nowrap text-muted-foreground"
-									>{keys}</kbd
 								>
+									{keys}
+								</kbd>
 							</dt>
 							<dd>{action}</dd>
 						{/each}

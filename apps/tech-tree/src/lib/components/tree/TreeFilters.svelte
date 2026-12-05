@@ -138,24 +138,25 @@
 				}}
 			>
 				<!-- Icon-only while the label doesn't fit: a return arrow on the funnel, the count beside it. -->
-				<span class="relative inline-flex" aria-hidden="true"
-					><Funnel /><Undo2
+				<span class="relative inline-flex" aria-hidden="true">
+					<Funnel /><Undo2
 						class="absolute -bottom-1 -left-1.5 size-2.5! rounded-sm bg-card stroke-3 {labelled.undo}"
-					/></span
-				>
+					/>
+				</span>
 				<span class="hidden {labelled.label}">Full tree filters</span>
 				{#if activeCount}<Badge
 						aria-hidden="true"
 						class="h-3.5 min-w-3.5 justify-center px-0.5 text-[0.625rem] leading-none tabular-nums {labelled.badge}"
-						>{activeCount}</Badge
-					>{/if}
+					>
+						{activeCount}
+					</Badge>{/if}
 			</Button>
 		</Tip>
 	</Pill>
 {:else}
-	<span id={descriptionId} class="sr-only"
-		>Select one or both research kinds. At least one kind stays shown.</span
-	>
+	<span id={descriptionId} class="sr-only">
+		Select one or both research kinds. At least one kind stays shown.
+	</span>
 	<Pill aria-label="Research kinds">
 		<ToggleGroup.Root
 			type="multiple"

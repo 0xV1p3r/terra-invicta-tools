@@ -67,8 +67,10 @@
 					(onfocus as (e: FocusEvent) => void)?.(e);
 				}}
 				onfocusout={onblur as (e: FocusEvent) => void}
-				{@attach describe(describedBy as string | undefined, active)}>{@render children()}</span
+				{@attach describe(describedBy as string | undefined, active)}
 			>
+				{@render children()}
+			</span>
 		{/snippet}
 	</Tooltip.Trigger>
 	<Tooltip.Content {side} sideOffset={6} class="max-w-64">
@@ -76,8 +78,9 @@
 		{#if shortcut}
 			<kbd
 				class="ml-1.5 rounded border border-primary-foreground/30 px-1 font-sans text-[10px] whitespace-nowrap"
-				>{shortcut}</kbd
 			>
+				{shortcut}
+			</kbd>
 		{/if}
 	</Tooltip.Content>
 </Tooltip.Root>

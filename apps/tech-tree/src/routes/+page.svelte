@@ -187,9 +187,9 @@
 		<Onboarding {extract} chooseDataDir={() => chooseDataDir()} loadError={app.error} />
 	{:else if !app.meta}
 		<main class="grid h-screen place-items-center text-muted-foreground" role="status">
-			<span class="flex items-center gap-2"
-				><LoaderCircle class="size-5 animate-spin" /> Loading game data…</span
-			>
+			<span class="flex items-center gap-2">
+				<LoaderCircle class="size-5 animate-spin" /> Loading game data…
+			</span>
 		</main>
 	{:else}
 		<!-- Remounts everything below on a data switch, so no component keeps data of the old build. -->
@@ -333,8 +333,10 @@
 						class="pointer-events-none fixed left-1/2 z-20 -translate-x-1/2 bg-card/90 text-amber-400 {app.page ===
 						'map'
 							? 'bottom-28'
-							: 'bottom-3'}">mock data</Badge
+							: 'bottom-3'}"
 					>
+						mock data
+					</Badge>
 				{/if}
 			</div>
 		{/key}

@@ -765,8 +765,10 @@
 										onclick={(e: MouseEvent) => {
 											e.preventDefault();
 											keepFocus(() => (app.mapSystem = i === 0 ? null : body.key));
-										}}>{body.info.entity.name}</Breadcrumb.Link
+										}}
 									>
+										{body.info.entity.name}
+									</Breadcrumb.Link>
 								{/if}
 							</Breadcrumb.Item>
 						{/each}
@@ -808,8 +810,10 @@
 					variant="ghost"
 					size="sm"
 					class="h-6 rounded-full px-2 text-xs"
-					onclick={() => keepFocus(() => mapState.clearFilters())}>Clear</Button
+					onclick={() => keepFocus(() => mapState.clearFilters())}
 				>
+					Clear
+				</Button>
 			</div>
 		{/if}
 	</div>
@@ -928,8 +932,9 @@
 						<dt>
 							<kbd
 								class="rounded border bg-muted px-1.5 py-0.5 font-sans text-xs whitespace-nowrap text-muted-foreground"
-								>{keys}</kbd
 							>
+								{keys}
+							</kbd>
 						</dt>
 						<dd>{action}</dd>
 					{/each}

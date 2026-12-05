@@ -31,10 +31,10 @@
 		<Download class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
 		<p role="status">
 			<span class="font-medium">Terra Invicta Tools {update.version} is available</span>
-			<span class="text-muted-foreground"
-				>{#if appUpdate.busy}{progress}{:else if appUpdate.status === 'error'}Update failed: {appUpdate.error}{:else}(you
-					have {__APP_VERSION__}){/if}</span
-			>
+			<span class="text-muted-foreground">
+				{#if appUpdate.busy}{progress}{:else if appUpdate.status === 'error'}Update failed: {appUpdate.error}{:else}(you
+					have {__APP_VERSION__}){/if}
+			</span>
 		</p>
 		<div class="ml-auto flex items-center gap-1">
 			<Button size="sm" disabled={appUpdate.busy} onclick={() => void appUpdate.install()}>

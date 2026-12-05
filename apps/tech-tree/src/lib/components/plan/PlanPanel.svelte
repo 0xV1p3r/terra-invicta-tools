@@ -90,8 +90,10 @@
 					class="size-7 text-muted-foreground hover:text-foreground"
 					aria-label={label}
 					{disabled}
-					{onclick}><Icon /></Button
+					{onclick}
 				>
+					<Icon />
+				</Button>
 			{/snippet}
 		</Tooltip.Trigger>
 		<Tooltip.Content>{label}</Tooltip.Content>
@@ -125,9 +127,9 @@
 
 <!-- Every list row (goals, research next, steps) starts the same way: step number, status icon. -->
 {#snippet rowStart(number: number | undefined, status: PlanStatus | undefined)}
-	<span class="w-7 shrink-0 text-right text-xs text-muted-foreground tabular-nums"
-		>{number ?? ''}</span
-	>
+	<span class="w-7 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
+		{number ?? ''}
+	</span>
 	{@render statusIcon(status)}
 {/snippet}
 
@@ -146,9 +148,9 @@
 {/snippet}
 
 {#snippet cost(text: string, title: string)}
-	<span class="min-w-10 shrink-0 text-right text-xs text-muted-foreground tabular-nums" {title}
-		>{text}</span
-	>
+	<span class="min-w-10 shrink-0 text-right text-xs text-muted-foreground tabular-nums" {title}>
+		{text}
+	</span>
 {/snippet}
 
 <aside class="flex h-full min-h-0 flex-col border-r bg-card" aria-label="Research plan">
@@ -180,8 +182,10 @@
 			size="icon"
 			class="size-8"
 			aria-label="Close plan panel"
-			onclick={() => planUi.togglePanel(false)}><X /></Button
+			onclick={() => planUi.togglePanel(false)}
 		>
+			<X />
+		</Button>
 	</div>
 	{#if campaign.error}
 		<div
@@ -194,8 +198,10 @@
 				type="button"
 				class="shrink-0 rounded-sm opacity-70 hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
 				aria-label="Dismiss error"
-				onclick={() => (campaign.error = null)}><X class="size-3.5" /></button
+				onclick={() => (campaign.error = null)}
 			>
+				<X class="size-3.5" />
+			</button>
 		</div>
 	{/if}
 	<ScrollArea class="min-h-0 flex-1">
@@ -207,9 +213,9 @@
 						to research next.
 					</p>
 					{#if campaign.list?.length}<p>Pick a campaign in the toolbar, or start a new one.</p>{/if}
-					<Button class="mx-auto" onclick={() => (planUi.creating = true)}
-						><Plus /> New campaign</Button
-					>
+					<Button class="mx-auto" onclick={() => (planUi.creating = true)}>
+						<Plus /> New campaign
+					</Button>
 				</div>
 			{:else if !plan}
 				<p class="flex items-center gap-2 py-6 text-muted-foreground" role="status">
@@ -268,9 +274,9 @@
 							{@const status = view.status(key)}
 							<li class="flex min-w-0 items-center gap-1">
 								{@render rowStart(i + 1, status)}
-								<span class="flex min-w-0 flex-1 {status === 'done' ? 'opacity-60' : ''}"
-									>{@render entityName(key)}</span
-								>
+								<span class="flex min-w-0 flex-1 {status === 'done' ? 'opacity-60' : ''}">
+									{@render entityName(key)}
+								</span>
 								{@render tipButton('Move up', () => campaign.moveGoal(key, -1), ArrowUp, i === 0)}
 								{@render tipButton(
 									'Move down',
@@ -347,8 +353,9 @@
 										variant="link"
 										class="h-auto px-1 py-0.5 text-xs text-muted-foreground"
 										onclick={() => (showAll[group.kind] = !showAll[group.kind])}
-										>{showAll[group.kind] ? 'Show less' : `Show all ${rows.length}`}</Button
 									>
+										{showAll[group.kind] ? 'Show less' : `Show all ${rows.length}`}
+									</Button>
 								{/if}
 							</div>
 						{/if}
@@ -371,15 +378,16 @@
 										size="sm"
 										class="w-full"
 										aria-label="Requirement of {choice.node.name}: {choiceLabel(choice)}"
-										><span class="truncate">{choiceLabel(choice)}</span></Select.Trigger
 									>
+										<span class="truncate">{choiceLabel(choice)}</span>
+									</Select.Trigger>
 									<Select.Content>
 										<Select.Item value={AUTO} label="Auto (cheapest)">Auto (cheapest)</Select.Item>
 										<Select.Separator />
 										{#each choice.options as option (option.key)}
-											<Select.Item value={option.key} label={option.name}
-												><EntityIcon entity={option} size={16} />{option.name}</Select.Item
-											>
+											<Select.Item value={option.key} label={option.name}>
+												<EntityIcon entity={option} size={16} />{option.name}
+											</Select.Item>
 										{/each}
 									</Select.Content>
 								</Select.Root>

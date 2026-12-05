@@ -133,8 +133,10 @@
 			size="icon"
 			class="size-8"
 			aria-label="Close bodies pane"
-			onclick={() => (mapState.paneOpen = false)}><X /></Button
+			onclick={() => (mapState.paneOpen = false)}
 		>
+			<X />
+		</Button>
 	</div>
 
 	<div class="border-b {panelPadding} py-3">
@@ -166,9 +168,9 @@
 					{/snippet}
 				</Collapsible.Trigger>
 				{#if mapState.filtersActive}
-					<Button variant="ghost" size="sm" class="-mr-3" onclick={() => mapState.clearFilters()}
-						>Clear</Button
-					>
+					<Button variant="ghost" size="sm" class="-mr-3" onclick={() => mapState.clearFilters()}>
+						Clear
+					</Button>
 				{/if}
 			</div>
 			<Collapsible.Content>
@@ -254,8 +256,10 @@
 								size="sm"
 								class="h-6 px-2 text-xs"
 								aria-label="Open the {group.center.info.entity.name} system on the map"
-								onclick={() => openSystem(group.center)}><LogIn /> Open</Button
+								onclick={() => openSystem(group.center)}
 							>
+								<LogIn /> Open
+							</Button>
 						{/if}
 					</div>
 					<ul>
@@ -270,8 +274,9 @@
 								>
 									{@render marker(row.type, row.color)}
 									<span class="min-w-0 flex-1 truncate">{row.entity.name}</span>
-									<span class="shrink-0 text-xs text-muted-foreground">{TYPE_LABELS[row.type]}</span
-									>
+									<span class="shrink-0 text-xs text-muted-foreground">
+										{TYPE_LABELS[row.type]}
+									</span>
 								</button>
 							</li>
 						{/each}

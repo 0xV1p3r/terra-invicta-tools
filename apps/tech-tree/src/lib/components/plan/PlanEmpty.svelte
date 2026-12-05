@@ -72,10 +72,10 @@
 								onclick={() => campaign.activate(c.id)}
 							>
 								<span class="truncate text-sm font-medium">{c.name}</span>
-								<span class="truncate text-xs text-muted-foreground"
-									>{scopeLabel(c.scenario, c.faction)}{#if c.save}
-										· from save, {c.save.gameDate}{/if}</span
-								>
+								<span class="truncate text-xs text-muted-foreground">
+									{scopeLabel(c.scenario, c.faction)}{#if c.save}
+										· from save, {c.save.gameDate}{/if}
+								</span>
 							</button>
 						</li>
 					{/each}

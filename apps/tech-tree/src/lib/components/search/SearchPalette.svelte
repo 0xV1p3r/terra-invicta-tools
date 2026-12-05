@@ -124,8 +124,9 @@
 		it reads as a search field. The tooltip still names the shortcut. -->
 		<Search /> <span class="hidden @min-[1800px]:inline">Search…</span><kbd
 			class="ml-4 hidden rounded border px-1 text-[10px] text-muted-foreground @min-[1800px]:inline"
-			>Ctrl K</kbd
 		>
+			Ctrl K
+		</kbd>
 	</Button>
 </Tip>
 <Command.Dialog
@@ -151,9 +152,9 @@
 		spacing={1}
 	>
 		{#each filterTypes as type (type)}
-			<ToggleGroup.Item value={type === 'All' ? 'all' : type} class={chipToggle}
-				>{type}</ToggleGroup.Item
-			>
+			<ToggleGroup.Item value={type === 'All' ? 'all' : type} class={chipToggle}>
+				{type}
+			</ToggleGroup.Item>
 		{/each}
 	</ToggleGroup.Root>
 	<Command.List aria-busy={loading} class="pb-1.5">
@@ -187,16 +188,17 @@
 								alt=""
 								class="size-5 shrink-0 object-contain"
 							/>{:else}<Icon class="size-5 text-muted-foreground" />{/if}
-						<span class="flex min-w-0 flex-1 flex-col"
-							><span class="truncate">{entity.name}</span><span
+						<span class="flex min-w-0 flex-1 flex-col">
+							<span class="truncate">{entity.name}</span><span
 								class="truncate text-xs text-muted-foreground"
-								>{KIND_LABELS[entity.kind]}{entity.category
+							>
+								{KIND_LABELS[entity.kind]}{entity.category
 									? ` · ${readableLabel(entity.category)}`
 									: entity.subtype
 										? ` · ${readableLabel(entity.subtype)}`
-										: ''}</span
-							></span
-						>
+										: ''}
+							</span>
+						</span>
 						{#if (entity.kind === 'tech' || entity.kind === 'project') && entity.category}
 							<span
 								class="size-2 shrink-0 rounded-full"

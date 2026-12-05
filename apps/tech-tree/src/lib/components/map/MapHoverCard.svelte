@@ -187,9 +187,9 @@
 						{#each RESOURCES as res (res)}
 							{@const rating = info.resources[res]}
 							{#if rating && rating !== 'empty'}
-								<Badge variant={RATING_VARIANT[rating]} class="h-5 capitalize"
-									>{res}: {rating}</Badge
-								>
+								<Badge variant={RATING_VARIANT[rating]} class="h-5 capitalize">
+									{res}: {rating}
+								</Badge>
 							{/if}
 						{/each}
 					</div>

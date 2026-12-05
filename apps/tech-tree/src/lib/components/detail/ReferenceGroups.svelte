@@ -57,8 +57,9 @@
 						variant="link"
 						size="sm"
 						onclick={() => (expanded[i] = !expanded[i])}
-						>{expanded[i] ? 'Show less' : `Show all ${group.entities.length}`}</Button
-					>{/if}
+					>
+						{expanded[i] ? 'Show less' : `Show all ${group.entities.length}`}
+					</Button>{/if}
 			</div>{/each}
 	</section>
 {/if}
