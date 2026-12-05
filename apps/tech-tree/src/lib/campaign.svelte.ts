@@ -160,7 +160,7 @@ class CampaignState {
 	async markDone(key: EntityKey, upTo = false) {
 		const c = this.snapshot();
 		if (!c) return;
-		const keys = upTo ? await this.call(() => api.planUpTo(c, key)) : [key];
+		const keys = upTo ? await this.call(() => api.planUpTo(app.scope.lang, c, key)) : [key];
 		if (!keys) return;
 		const have = new Set(c.completed.map((x) => x.key));
 		c.completed.push(...keys.filter((k) => !have.has(k)).map((k) => ({ key: k, count: 1 })));
@@ -170,7 +170,9 @@ class CampaignState {
 	/** Completed research that would lose a requirement if `key` were un-marked. */
 	dependentsLost(key: EntityKey): Promise<EntityKey[] | null> {
 		const c = this.snapshot();
-		return c ? this.call(() => api.planDependentsLost(c, key)) : Promise.resolve([]);
+		return c
+			? this.call(() => api.planDependentsLost(app.scope.lang, c, key))
+			: Promise.resolve([]);
 	}
 
 	/** Un-mark completed research (pass `key` plus `dependentsLost(key)` to keep the state consistent). */

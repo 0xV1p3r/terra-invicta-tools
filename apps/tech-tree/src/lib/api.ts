@@ -90,7 +90,6 @@ export type { Completion } from './generated/Completion';
 export type { PlanPick } from './generated/PlanPick';
 import type { PlanStatus } from './generated/PlanStatus';
 export type { PlanStatus } from './generated/PlanStatus';
-import type { PlanStep } from './generated/PlanStep';
 export type { PlanStep } from './generated/PlanStep';
 export type { PlanChoice } from './generated/PlanChoice';
 import type { PlanResult } from './generated/PlanResult';
@@ -208,11 +207,11 @@ const tauriApi = {
 	getPlanGraph: (lang: string, campaign: Campaign, mergeEdges = true) =>
 		invoke<TreeGraph>('get_plan_graph', { lang, campaign, mergeEdges }),
 	/** Keys to mark completed for "researched up to here" (`key` last). */
-	planUpTo: (campaign: Campaign, key: EntityKey) =>
-		invoke<EntityKey[]>('plan_up_to', { campaign, key }),
+	planUpTo: (lang: string, campaign: Campaign, key: EntityKey) =>
+		invoke<EntityKey[]>('plan_up_to', { lang, campaign, key }),
 	/** Completed research that loses a requirement when `key` is un-marked (not `key`). */
-	planDependentsLost: (campaign: Campaign, key: EntityKey) =>
-		invoke<EntityKey[]>('plan_dependents_lost', { campaign, key }),
+	planDependentsLost: (lang: string, campaign: Campaign, key: EntityKey) =>
+		invoke<EntityKey[]>('plan_dependents_lost', { lang, campaign, key }),
 	/** The game's save folder, if found. */
 	defaultSaveDir: () => invoke<string | null>('default_save_dir'),
 	/**
@@ -457,7 +456,10 @@ const mockApi: typeof tauriApi = {
 		return hits.filter((h) => !kinds.length || kinds.includes(h.entity.kind)).slice(0, limit);
 	},
 	getSolarSystem: () => fixture<SolarSystem>('solar-system'),
-	listCampaigns: async () => mockCampaigns().sort((a, b) => b.updated - a.updated),
+	listCampaigns: async () => {
+		const stored = mockCampaigns();
+		return stored.length ? stored.sort((a, b) => b.updated - a.updated) : [await mockSample()];
+	},
 	saveCampaign: async (campaign) => {
 		const saved = {
 			...campaign,
@@ -474,36 +476,22 @@ const mockApi: typeof tauriApi = {
 		throw 'Importing saves is not available in mock mode';
 	},
 	deleteCampaign: async (id) => storeMockCampaigns(mockCampaigns().filter((c) => c.id !== id)),
-	getPlan: async (_lang, campaign) => mockPlan(await fixture<TreeGraph>('tree'), campaign),
-	getPlanGraph: async (_lang, campaign) =>
-		mockPlanGraph(await fixture<TreeGraph>('tree'), campaign),
-	planUpTo: async (campaign, key) => {
-		const graph = await fixture<TreeGraph>('tree');
-		const done = new Set(campaign.completed.map((c) => c.key));
-		return mockChain(graph, [key], done);
+	// The sample campaign's recorded plan, whatever the campaign; marked research shows as done.
+	getPlan: async (_lang, campaign) => {
+		const plan = await fixture<PlanResult>('plan');
+		const done = campaign.completed.map((c): [EntityKey, PlanStatus] => [c.key, 'done']);
+		return { ...plan, status: { ...plan.status, ...Object.fromEntries(done) } };
 	},
-	planDependentsLost: async (campaign, key) => {
-		const graph = await fixture<TreeGraph>('tree');
-		const done = new Set(campaign.completed.map((c) => c.key));
-		done.delete(key);
-		const lost: EntityKey[] = [];
-		for (let changed = true; changed;) {
-			changed = false;
-			for (const k of done) {
-				if (mockRequires(graph, k).some((p) => !done.has(p))) {
-					done.delete(k);
-					lost.push(k);
-					changed = true;
-				}
-			}
-		}
-		return lost;
-	}
+	getPlanGraph: () => fixture<TreeGraph>('plan-graph'),
+	planUpTo: async (_lang, _campaign, key) => [key],
+	planDependentsLost: async () => []
 };
 
-// Mock campaigns live in localStorage; plans approximate the backend from the tree fixture's
-// listed (non-alternative) edges: no "any of" choices, no repeat costs.
+// Mock campaigns live in localStorage, starting with the fixtures' sample campaign. Plans are the
+// sample's recorded ones (see src-tauri/src/fixtures.rs).
 const MOCK_CAMPAIGNS = 'ti-tech-tree:mock-campaigns';
+
+const mockSample = () => fixture<Campaign>('plan-campaign');
 
 function mockCampaigns(): Campaign[] {
 	try {
@@ -519,130 +507,6 @@ function storeMockCampaigns(list: Campaign[]) {
 	} catch {
 		// Storage unavailable: mock campaigns are lost on reload.
 	}
-}
-
-const mockRequires = (graph: TreeGraph, key: EntityKey) =>
-	graph.edges.filter((e) => e.to === key && !e.alternative).map((e) => e.from);
-
-/** Missing listed prerequisites of `goals`, prerequisites first (goals included). */
-function mockChain(graph: TreeGraph, goals: EntityKey[], done: Set<EntityKey>): EntityKey[] {
-	const out: EntityKey[] = [];
-	const seen = new Set<EntityKey>();
-	const visit = (key: EntityKey) => {
-		if (done.has(key) || seen.has(key)) return;
-		seen.add(key);
-		for (const p of mockRequires(graph, key)) visit(p);
-		out.push(key);
-	};
-	for (const g of goals) visit(g);
-	return out;
-}
-
-function mockPlan(graph: TreeGraph, campaign: Campaign): PlanResult {
-	const byKey = new Map(graph.nodes.map((n) => [n.key, n]));
-	const done = new Set(campaign.completed.map((c) => c.key));
-	const statusOf = (key: EntityKey): PlanStatus =>
-		done.has(key)
-			? 'done'
-			: !byKey.get(key)?.flags.obtainable
-				? 'unobtainable'
-				: mockRequires(graph, key).every((p) => done.has(p))
-					? 'available'
-					: 'locked';
-	const status: Record<EntityKey, PlanStatus> = {};
-	for (const n of graph.nodes) status[n.key] = statusOf(n.key);
-	const goals = campaign.goals.filter((g) => byKey.has(g));
-	const keys = mockChain(graph, goals, done);
-	const inPlan = new Set(keys);
-	const neededBy = new Map<EntityKey, EntityKey[]>();
-	for (const k of keys)
-		for (const p of mockRequires(graph, k))
-			if (inPlan.has(p)) neededBy.set(p, [...(neededBy.get(p) ?? []), k]);
-	const unblocks = (key: EntityKey) => {
-		const seen = new Set<EntityKey>();
-		const stack = [key];
-		for (let k = stack.pop(); k !== undefined; k = stack.pop())
-			for (const d of neededBy.get(k) ?? [])
-				if (!seen.has(d)) {
-					seen.add(d);
-					stack.push(d);
-				}
-		return seen.size;
-	};
-	const steps: PlanStep[] = keys.map((key) => {
-		const n = byKey.get(key)!;
-		return {
-			entity: {
-				spoiler: false,
-				key,
-				template: key.slice(0, key.indexOf(':')),
-				dataName: n.dataName,
-				name: n.name,
-				kind: n.kind,
-				subtype: null,
-				category: n.category as PlanStep['entity']['category'],
-				icon: null
-			},
-			cost: n.cost,
-			progress: 0,
-			active: false,
-			status: status[key],
-			unblocks: unblocks(key),
-			goal: goals.includes(key)
-		} as PlanStep;
-	});
-	const cost = (kind: string) =>
-		steps.filter((s) => s.entity.kind === kind).reduce((sum, s) => sum + s.cost, 0);
-	return {
-		status,
-		steps,
-		next: steps
-			.map((s, i) => ({ s, i }))
-			.filter(({ s }) => s.status === 'available')
-			.sort((a, b) => b.s.unblocks - a.s.unblocks || a.i - b.i)
-			.map(({ s }) => s.entity.key),
-		choices: [],
-		techCost: cost('tech'),
-		projectCost: cost('project'),
-		researchSpeed: 1,
-		unreachable: [],
-		unknown: [...campaign.completed.map((c) => c.key), ...campaign.goals].filter(
-			(k) => !byKey.has(k)
-		)
-	};
-}
-
-/** The plan's steps in columns by prerequisite depth (direct edges, no routing). */
-function mockPlanGraph(graph: TreeGraph, campaign: Campaign): TreeGraph {
-	const plan = mockPlan(graph, campaign);
-	const keys = new Set(plan.steps.map((s) => s.entity.key));
-	const edges = graph.edges
-		.filter((e) => keys.has(e.from) && keys.has(e.to))
-		.map((e) => ({ ...e, redundant: false, points: [] }));
-	const depth = new Map<EntityKey, number>();
-	// Steps come prerequisites first, so each one's depth is known when it is reached.
-	for (const s of plan.steps) {
-		const parents = edges.filter((e) => e.to === s.entity.key).map((e) => depth.get(e.from) ?? 0);
-		depth.set(s.entity.key, parents.length ? Math.max(...parents) + 1 : 0);
-	}
-	const rows = new Map<number, number>();
-	const nodes = graph.nodes
-		.filter((n) => keys.has(n.key))
-		.map((n) => {
-			const column = depth.get(n.key) ?? 0;
-			const row = rows.get(column) ?? 0;
-			rows.set(column, row + 1);
-			return { ...n, column, x: column * graph.nodeWidth * 1.6, y: row * graph.nodeHeight * 1.5 };
-		});
-	return {
-		...graph,
-		nodes,
-		edges,
-		root: null,
-		bands: [],
-		anyOf: [],
-		totalCost: plan.steps.reduce((sum, s) => sum + s.cost, 0)
-	};
 }
 
 export const api = mockMode ? mockApi : tauriApi;

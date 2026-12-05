@@ -230,7 +230,7 @@ pub fn get_tree(b: &Backend, scope: &ScopeArgs, filter: &TreeFilter, layout: Ful
         .filter(|e| nodes.contains(&e.from) && nodes.contains(&e.to))
         .collect();
     let unfiltered = filter.techs && filter.projects && filter.categories.is_empty() && filter.properties.is_empty();
-    let mut tree = build_graph(
+    Ok(build_graph(
         &view,
         &texts,
         &nodes,
@@ -241,9 +241,7 @@ pub fn get_tree(b: &Backend, scope: &ScopeArgs, filter: &TreeFilter, layout: Ful
             merge_edges,
         },
         unfiltered,
-    );
-    tree.total_cost = tree.nodes.iter().map(|n| n.cost).sum();
-    Ok(tree)
+    ))
 }
 
 /// The full-tree filter without its property part.
@@ -328,7 +326,8 @@ pub(crate) struct GraphLayout {
     pub merge_edges: bool,
 }
 
-/// Lay out a node/edge set and fill in node data. `total_cost` is left at 0.
+/// Lay out a node/edge set and fill in node data. `total_cost` is the nodes' summed
+/// research cost; callers with another notion of cost (subtrees, plan paths) replace it.
 pub(crate) fn build_graph(
     view: &View<'_>,
     texts: &ti_data::Texts,
@@ -401,7 +400,7 @@ pub(crate) fn build_graph(
         node_width: layout::NODE_WIDTH,
         node_height: layout::NODE_HEIGHT,
         root: root.map(|r| refs::key(view, r)),
-        total_cost: 0.0,
+        total_cost: costs.iter().sum(),
         bands: tree_bands,
         any_of: Vec::new(),
     }

@@ -19,6 +19,8 @@
 //! * `entity-<key with ':' → '__'>.json`        – `get_entity`, e.g. `entity-TITechTemplate__AdAstra.json`
 //! * `search-<query, spaces → '_'>.json`         – `search` (limit 30), e.g. `search-ad_astra.json`
 //! * `solar-system.json`             – `get_solar_system`
+//! * `plan-campaign.json`            – a sample campaign (2026 scenario, Resistance)
+//! * `plan.json`, `plan-graph.json`  – `get_plan` / `get_plan_graph` of that campaign
 //! * `index.json` – lists every entity/subtree/search fixture written.
 
 use std::collections::BTreeSet;
@@ -32,7 +34,9 @@ use crate::commands::{
     tests::{backend, en},
 };
 use crate::dto::*;
+use crate::plan::CampaignPlan;
 use crate::refs;
+use crate::state::Backend;
 
 #[test]
 #[ignore = "writes static/mock fixtures; run explicitly"]
@@ -191,6 +195,11 @@ fn write_fixtures() {
         index.searches.push(q.into());
     }
     write("solar-system.json", &commands::get_solar_system(&b, &scope).unwrap());
+    let campaign = sample_campaign(&b);
+    let plan = CampaignPlan::open(&b, "en", &campaign).unwrap();
+    write("plan-campaign.json", &campaign);
+    write("plan.json", &plan.result());
+    write("plan-graph.json", &plan.graph(true));
     write("index.json", &index);
     // Drop fixtures of earlier runs (renamed or no longer written) so the directory matches `index.json`.
     let written = written.into_inner();
@@ -205,6 +214,24 @@ fn write_fixtures() {
     eprintln!("total {total} bytes in {}", out.display());
     // Wiki references, the solar system and space detail fixtures total about 10 MB.
     assert!(total < 11_000_000);
+}
+
+/// A campaign part way to its goals: a fusion tech and a project, with the first steps done.
+fn sample_campaign(b: &Backend) -> Campaign {
+    let mut campaign = Campaign {
+        id: "mock-sample".into(),
+        name: "Sample campaign".into(),
+        scenario: "2026Scenario".into(),
+        faction: "ResistCouncil".into(),
+        goals: vec![
+            "TITechTemplate:NuclearFusioninSpace".into(),
+            "TIProjectTemplate:Project_ProtiumConverterTorch".into(),
+        ],
+        ..Campaign::default()
+    };
+    let steps = CampaignPlan::open(b, "en", &campaign).unwrap().up_to(&campaign.goals[0]).unwrap();
+    campaign.completed = steps.into_iter().take(4).map(|key| Completion { key, count: 1 }).collect();
+    campaign
 }
 
 #[derive(Default, Serialize)]

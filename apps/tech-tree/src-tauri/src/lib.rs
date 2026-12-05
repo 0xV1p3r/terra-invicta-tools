@@ -10,7 +10,8 @@
 //! * `effects`  – effect descriptions
 //! * `properties` – filterable tech/project properties (effects, unlocks)
 //! * `assets`   – `tiasset://` protocol for images
-//! * `campaigns` – saved campaigns and research planning
+//! * `campaigns` – saved campaigns and importing game saves
+//! * `plan`     – a campaign's research plan (`CampaignPlan`)
 //! * `extraction` – in-app extraction with `ti-extract`, game detection, deleting builds
 //! * `fixtures` – (test only) writes mock JSON for browser-based UI work
 
@@ -24,6 +25,7 @@ mod extraction;
 #[cfg(test)]
 mod fixtures;
 mod layout;
+mod plan;
 mod properties;
 mod refs;
 mod scope;
@@ -36,6 +38,7 @@ use campaigns::CampaignStore;
 use dto::*;
 use error::{CmdError, CmdResult};
 use extraction::Extractor;
+use plan::CampaignPlan;
 use state::{AppState, Backend, Locator};
 use tauri::ipc::Channel;
 use tauri::{Manager, State};
@@ -258,28 +261,28 @@ async fn delete_campaign(store: State<'_, CampaignStore>, id: String) -> CmdResu
 /// Status of every tech and project and the plan for the campaign's goals, in its scenario and faction.
 #[tauri::command]
 async fn get_plan(state: State<'_, AppState>, lang: String, campaign: Campaign) -> CmdResult<PlanResult> {
-    run_in_language(state, lang.clone(), move |b| campaigns::get_plan(b, &lang, &campaign)).await
+    run_in_language(state, lang.clone(), move |b| Ok(CampaignPlan::open(b, &lang, &campaign)?.result())).await
 }
 
 /// The plan's path (the research still needed for the goals) laid out as a tree.
 #[tauri::command]
 async fn get_plan_graph(state: State<'_, AppState>, lang: String, campaign: Campaign, merge_edges: Option<bool>) -> CmdResult<TreeGraph> {
     run_in_language(state, lang.clone(), move |b| {
-        campaigns::get_plan_graph(b, &lang, &campaign, merge_edges.unwrap_or(true))
+        Ok(CampaignPlan::open(b, &lang, &campaign)?.graph(merge_edges.unwrap_or(true)))
     })
     .await
 }
 
 /// Keys to mark completed for "researched up to here".
 #[tauri::command]
-async fn plan_up_to(state: State<'_, AppState>, campaign: Campaign, key: String) -> CmdResult<Vec<String>> {
-    run_blocking(state, move |b| campaigns::plan_up_to(b, &campaign, &key)).await
+async fn plan_up_to(state: State<'_, AppState>, lang: String, campaign: Campaign, key: String) -> CmdResult<Vec<String>> {
+    run_blocking(state, move |b| CampaignPlan::open(b, &lang, &campaign)?.up_to(&key)).await
 }
 
 /// Completed research that loses a requirement when `key` is un-marked.
 #[tauri::command]
-async fn plan_dependents_lost(state: State<'_, AppState>, campaign: Campaign, key: String) -> CmdResult<Vec<String>> {
-    run_blocking(state, move |b| campaigns::plan_dependents_lost(b, &campaign, &key)).await
+async fn plan_dependents_lost(state: State<'_, AppState>, lang: String, campaign: Campaign, key: String) -> CmdResult<Vec<String>> {
+    run_blocking(state, move |b| CampaignPlan::open(b, &lang, &campaign)?.dependents_lost(&key)).await
 }
 
 /// The game's save folder, if found (for the file picker).
