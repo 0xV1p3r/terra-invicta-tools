@@ -95,6 +95,9 @@ pub fn inspect_game(dir: &Path) -> CmdResult<GameInfo> {
 /// refused while an extraction runs. An extraction is registered first (`start`, before any
 /// work, so an immediate cancel is not lost); it then takes the guard to pick its target and
 /// again for its final reload, so nothing can change the data folder in between.
+///
+/// Every `AppState` method that swaps the backend takes a `&DataGuard`, which only this type
+/// mints, so a swap without the guard does not compile.
 #[derive(Clone, Default)]
 pub struct Extractor(Arc<Inner>);
 
@@ -108,6 +111,13 @@ struct Inner {
 struct Run {
     cancel: AtomicBool,
     status: Mutex<ExtractStatus>,
+}
+
+/// Proof that the caller holds the data-folder guard of an `Extractor`; released when dropped.
+/// Only `Extractor` can make one (the field is private to this module).
+#[derive(Debug)]
+pub struct DataGuard<'a> {
+    _ops: MutexGuard<'a, ()>,
 }
 
 /// A registered extraction; unregisters when dropped.
@@ -127,13 +137,15 @@ impl Extractor {
         self.0.running.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn lock_ops(&self) -> MutexGuard<'_, ()> {
-        self.0.ops.lock().unwrap_or_else(|e| e.into_inner())
+    fn lock_ops(&self) -> DataGuard<'_> {
+        DataGuard {
+            _ops: self.0.ops.lock().unwrap_or_else(|e| e.into_inner()),
+        }
     }
 
     /// Exclusive use of the data folder for `action` (e.g. "switching builds") while the guard
     /// is held; refused while an extraction runs.
-    pub fn exclusive(&self, action: &str) -> CmdResult<MutexGuard<'_, ()>> {
+    pub fn exclusive(&self, action: &str) -> CmdResult<DataGuard<'_>> {
         let ops = self.lock_ops();
         if self.is_running() {
             return Err(CmdError::msg(format!("Wait for the extraction to finish before {action}.")));
@@ -244,7 +256,7 @@ impl Running {
         let extractor = self.extractor.clone();
         let ops = extractor.lock_ops();
         let loaded = state
-            .load_extracted(data_dir, build_id)
+            .load_extracted(&ops, data_dir, build_id)
             .map_err(|e| CmdError::msg(format!("Extracted build {build_id}, but could not load it: {e}")));
         drop(self);
         drop(ops);
@@ -437,7 +449,7 @@ mod tests {
             })
         };
         rx.recv().unwrap();
-        state.set_build(Some("2".into())).unwrap();
+        state.set_build(&switch, Some("2".into())).unwrap();
         // The extraction cannot unregister (or reload) before the switch releases the guard.
         assert!(extractor.is_running());
         assert_eq!(loaded_build(&state), "2");
@@ -448,6 +460,32 @@ mod tests {
         let b = state.backend().unwrap();
         assert_eq!((b.ds.build_id(), b.pinned_build.as_deref()), ("1", Some("1")));
         assert!(extractor.exclusive("switching builds").is_ok());
+    }
+
+    #[test]
+    fn swaps_are_serialised() {
+        let tmp = TempDir::new("ops-serial");
+        let (state, _root) = loaded_state(&tmp);
+        let extractor = Extractor::default();
+
+        // A second swap waits for the guard of the first, so the first one's build is loaded
+        // before the second one starts.
+        let first = extractor.exclusive("switching builds").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let second = {
+            let (state, extractor) = (state.clone(), extractor.clone());
+            std::thread::spawn(move || {
+                let guard = extractor.exclusive("choosing another data folder").unwrap();
+                tx.send(loaded_build(&state)).unwrap();
+                state.set_build(&guard, None)
+            })
+        };
+        state.set_build(&first, Some("1".into())).unwrap();
+        assert!(rx.recv_timeout(std::time::Duration::from_millis(50)).is_err());
+        drop(first);
+        assert_eq!(rx.recv().unwrap(), "1");
+        second.join().unwrap().unwrap();
+        assert_eq!(loaded_build(&state), "2");
     }
 
     #[test]
