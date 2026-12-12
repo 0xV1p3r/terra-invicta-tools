@@ -77,13 +77,13 @@ describe('PlanView', () => {
 
 	it('words every status one way', () => {
 		expect(view.label('done')).toBe('Researched');
-		expect(view.label('available')).toBe('Can be researched now');
+		expect(view.label('available')).toBe('Prerequisites met');
 		expect(view.label('locked')).toBe('Needs other research first');
 	});
 
 	it('summarizes where research stands', () => {
 		expect(view.summary('t:1')).toEqual(['Researched ×2', 'Goal']);
-		expect(view.summary('t:2')).toEqual(['Can be researched now', 'Plan step 1']);
+		expect(view.summary('t:2')).toEqual(['Prerequisites met', 'Plan step 1']);
 		expect(view.summary('TIProjectTemplate:3')).toEqual([
 			'Prerequisites met, but the save has not unlocked it yet',
 			'Plan step 2'
@@ -109,6 +109,11 @@ describe('PlanView', () => {
 		expect(view.goalRemaining('t:5')).toEqual({ cost: 100, withEarlier: true });
 		expect(view.goalRemaining('t:1')).toEqual({ cost: 0, withEarlier: false });
 		expect(view.goalRemaining('t:2')).toBeNull();
+	});
+
+	it('includes earlier goals even when the save has not unlocked them', () => {
+		const v = new PlanView(plan, { ...campaign, goals: ['TIProjectTemplate:3', 't:5'] });
+		expect(v.goalRemaining('t:5')).toEqual({ cost: 100, withEarlier: true });
 	});
 
 	it('offers the planner actions a status allows', () => {

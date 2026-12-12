@@ -30,7 +30,7 @@ export function planInputKey(c: Campaign | null, lang: string, revision: number)
 /** How each status reads, wherever it is shown (see `PlanView.label`). */
 const STATUS_LABELS: Record<PlanStatus, string> = {
 	done: 'Researched',
-	available: 'Can be researched now',
+	available: 'Prerequisites met',
 	notUnlocked: 'Prerequisites met, but the save has not unlocked it yet',
 	locked: 'Needs other research first',
 	unobtainable: "Can't be researched in this scenario and faction"
@@ -138,7 +138,7 @@ export class PlanView {
 		return this.counts.get(key) ?? 0;
 	}
 
-	/** How a status reads ("Researched", "Can be researched now", …), the same everywhere. */
+	/** How a status reads ("Researched", "Prerequisites met", …), the same everywhere. */
 	label(status: PlanStatus): string {
 		return STATUS_LABELS[status];
 	}
@@ -184,10 +184,7 @@ export class PlanView {
 		const earlier = this.goals.slice(0, this.goals.indexOf(key));
 		return {
 			cost: this.plan.steps.slice(0, i + 1).reduce((sum, s) => sum + s.cost, 0),
-			withEarlier: earlier.some((g) => {
-				const s = this.status(g);
-				return s === 'available' || s === 'locked';
-			})
+			withEarlier: earlier.some((g) => this.stepIndex.has(g))
 		};
 	}
 

@@ -1002,12 +1002,6 @@ pub struct PlanStep {
     pub progress: f64,
     /// Being researched in the imported save.
     pub active: bool,
-    /// `available`, `notUnlocked` or `locked`.
-    pub status: PlanStatus,
-    /// Later steps that need this one (transitively).
-    pub unblocks: usize,
-    /// One of the campaign's goals.
-    pub goal: bool,
 }
 
 /// An "any of" requirement the plan decided.

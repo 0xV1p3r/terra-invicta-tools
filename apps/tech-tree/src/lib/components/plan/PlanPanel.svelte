@@ -9,13 +9,12 @@
 	import CircleCheck from '@lucide/svelte/icons/circle-check';
 	import FlaskConical from '@lucide/svelte/icons/flask-conical';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
-	import Plus from '@lucide/svelte/icons/plus';
 	import Target from '@lucide/svelte/icons/target';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import Wrench from '@lucide/svelte/icons/wrench';
 	import X from '@lucide/svelte/icons/x';
 	import type { Component } from 'svelte';
-	import type { EntityKey, PlanChoice, PlanStatus } from '#lib/api.ts';
+	import type { EntityKey, PlanChoice, PlanStatus, PlanStep } from '#lib/api.ts';
 	import { campaign } from '#lib/campaign.svelte.ts';
 	import EntityIcon from '#lib/components/detail/EntityIcon.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
@@ -30,9 +29,6 @@
 		panelPadding,
 		panelTitle,
 		sectionHeading,
-		statLabel,
-		statTile,
-		statValue,
 		subHeading
 	} from '#lib/components/styles.ts';
 	import { planUi, STATUS_ICONS } from './plan-ui.svelte.ts';
@@ -104,11 +100,11 @@
 	{@const ref = view.ref(key)}
 	<Button
 		variant="link"
-		class="h-auto min-w-0 justify-start gap-1.5 px-1 py-0.5 text-left font-medium text-foreground hover:bg-accent"
+		class="h-auto max-w-full min-w-0 justify-start gap-1.5 px-1 py-0.5 text-left leading-snug font-medium whitespace-normal text-foreground hover:bg-accent"
 		onclick={() => navigate(key)}
 	>
 		{#if ref}<EntityIcon entity={ref} size={16} />{/if}
-		<span class="truncate">{nameOf(key)}</span>
+		<span class="wrap-anywhere">{nameOf(key)}</span>
 	</Button>
 {/snippet}
 
@@ -133,24 +129,31 @@
 	{@render statusIcon(status)}
 {/snippet}
 
-<!-- …and ends the same way: markers, then the cost (right-aligned), then one row action slot
-     (`noAction` keeps it empty), so costs line up in one column across sections. -->
-{#snippet markers(goal: boolean, active = false)}
-	{#if goal}<Target class="size-3.5 shrink-0 text-muted-foreground" aria-label="Goal" />{/if}
-	{#if active}<LoaderCircle
-			class="size-3.5 shrink-0 text-muted-foreground"
-			aria-label="Being researched in the save"
-		/>{/if}
-{/snippet}
-
-{#snippet noAction()}
-	<span class="size-7 shrink-0" aria-hidden="true"></span>
-{/snippet}
-
-{#snippet cost(text: string, title: string)}
-	<span class="min-w-10 shrink-0 text-right text-xs text-muted-foreground tabular-nums" {title}>
-		{text}
-	</span>
+{#snippet stepRow(step: PlanStep, actionable: boolean)}
+	{@const key = step.entity.key}
+	<li class="flex min-w-0 items-center gap-1">
+		{@render rowStart(view.stepNumber(key), view.status(key))}
+		<span class="flex min-w-0 flex-1">{@render entityName(key)}</span>
+		{#if view.isGoal(key)}<Target
+				class="size-3.5 shrink-0 text-muted-foreground"
+				aria-label="Goal"
+			/>{/if}
+		{#if step.active}<LoaderCircle
+				class="size-3.5 shrink-0 text-muted-foreground"
+				aria-label="Being researched in the save"
+			/>{/if}
+		<span
+			class="min-w-10 shrink-0 text-right text-xs text-muted-foreground tabular-nums"
+			title={`${formatCostFull(step.cost)} research points still needed${step.progress ? ` (${formatCostFull(step.progress)} put in)` : ''}`}
+		>
+			{formatCost(step.cost)}{step.progress ? ' left' : ''}
+		</span>
+		{#if actionable}
+			{@render tipButton('Mark researched', () => campaign.markDone(key), Check)}
+		{:else}
+			<span class="size-7 shrink-0" aria-hidden="true"></span>
+		{/if}
+	</li>
 {/snippet}
 
 <aside class="flex h-full min-h-0 flex-col border-r bg-card" aria-label="Research plan">
@@ -206,18 +209,7 @@
 	{/if}
 	<ScrollArea class="min-h-0 flex-1">
 		<div class="{panelPadding} py-3 text-sm">
-			{#if !active}
-				<div class="grid gap-3 py-6 text-center text-muted-foreground">
-					<p>
-						Plan research for a playthrough: mark what you have researched, pick goals, and see what
-						to research next.
-					</p>
-					{#if campaign.list?.length}<p>Pick a campaign in the toolbar, or start a new one.</p>{/if}
-					<Button class="mx-auto" onclick={() => (planUi.creating = true)}>
-						<Plus /> New campaign
-					</Button>
-				</div>
-			{:else if !plan}
+			{#if !active || !plan}
 				<p class="flex items-center gap-2 py-6 text-muted-foreground" role="status">
 					<LoaderCircle class="size-4 animate-spin" /> Planning…
 				</p>
@@ -294,34 +286,9 @@
 					</p>
 				{/if}
 
-				{#if plan.steps.length}
-					<dl class="mt-4 grid grid-cols-3 gap-2">
-						{#each [{ label: 'Techs', value: plan.techCost }, { label: 'Projects', value: plan.projectCost }] as total (total.label)}
-							<div class={statTile}>
-								<dt class={statLabel}>{total.label}</dt>
-								<dd class={statValue} title="{formatCostFull(total.value)} research points">
-									{formatCost(total.value)}
-								</dd>
-							</div>
-						{/each}
-						<div class={statTile}>
-							<dt class={statLabel}>Steps</dt>
-							<dd class={statValue}>{plan.steps.length}</dd>
-						</div>
-					</dl>
-					<p class="mt-1 text-xs text-muted-foreground">
-						{#if active.save}
-							Research points still needed at the campaign's {plan.researchSpeed}× research speed,
-							less points already put in.
-						{:else}
-							Research points still needed, before research speed bonuses.
-						{/if}
-					</p>
-				{/if}
-
 				{#if plan.next.length}
 					{@render section('Research next')}
-					{#each [{ kind: 'tech' as const, label: 'Techs', hint: 'Global: shared by all factions', icon: FlaskConical }, { kind: 'project' as const, label: 'Projects', hint: 'Per faction', icon: Wrench }] as group (group.kind)}
+					{#each [{ kind: 'tech' as const, label: 'Techs', hint: 'Shared by all factions', icon: FlaskConical }, { kind: 'project' as const, label: 'Projects', hint: active.save ? 'Unlocked in save' : 'Check unlocks in game', icon: Wrench }] as group (group.kind)}
 						{@const rows = next[group.kind]}
 						{#if rows.length}
 							<div class="mb-2">
@@ -332,20 +299,7 @@
 								</h4>
 								<ul class="grid gap-0.5">
 									{#each showAll[group.kind] ? rows : rows.slice(0, NEXT_PREVIEW) as step (step.entity.key)}
-										<li class="flex min-w-0 items-center gap-1">
-											{@render rowStart(view.stepNumber(step.entity.key), step.status)}
-											<span class="flex min-w-0 flex-1">{@render entityName(step.entity.key)}</span>
-											{@render markers(step.goal, step.active)}
-											{@render cost(
-												`${formatCost(step.cost)}${step.progress ? ' left' : ''}`,
-												`${formatCostFull(step.cost)} research points still needed${step.progress ? ` (${formatCostFull(step.progress)} put in)` : ''}`
-											)}
-											{@render tipButton(
-												'Mark researched',
-												() => campaign.markDone(step.entity.key),
-												Check
-											)}
-										</li>
+										{@render stepRow(step, true)}
 									{/each}
 								</ul>
 								{#if rows.length > NEXT_PREVIEW}
@@ -360,6 +314,28 @@
 							</div>
 						{/if}
 					{/each}
+				{:else if plan.steps.some((step) => view.status(step.entity.key) === 'notUnlocked')}
+					<p class="mt-4 text-muted-foreground">
+						No step is ready. Check project unlocks in the game or update from a newer save.
+					</p>
+				{/if}
+
+				{#if plan.steps.length}
+					<p class="mt-4 flex flex-wrap gap-x-4 text-sm tabular-nums">
+						<span title="{formatCostFull(plan.techCost)} research points">
+							Techs {formatCost(plan.techCost)}
+						</span>
+						<span title="{formatCostFull(plan.projectCost)} research points">
+							Projects {formatCost(plan.projectCost)}
+						</span>
+					</p>
+					<p class="mt-1 text-xs text-muted-foreground">
+						{#if active.save}
+							Points left at {plan.researchSpeed}× speed, after saved progress.
+						{:else}
+							Points left before speed bonuses.
+						{/if}
+					</p>
 				{/if}
 
 				{#if plan.choices.length}
@@ -382,7 +358,9 @@
 										<span class="truncate">{choiceLabel(choice)}</span>
 									</Select.Trigger>
 									<Select.Content>
-										<Select.Item value={AUTO} label="Auto (cheapest)">Auto (cheapest)</Select.Item>
+										<Select.Item value={AUTO} label="Auto (estimated cost)">
+											Auto (estimated cost)
+										</Select.Item>
 										<Select.Separator />
 										{#each choice.options as option (option.key)}
 											<Select.Item value={option.key} label={option.name}>
@@ -397,21 +375,18 @@
 				{/if}
 
 				{#if plan.steps.length}
-					{@render section('Steps', 'In research order')}
-					<ol class="grid gap-0.5">
-						{#each plan.steps as step, i (step.entity.key)}
-							<li class="flex min-w-0 items-center gap-1">
-								{@render rowStart(i + 1, step.status)}
-								<span class="flex min-w-0 flex-1">{@render entityName(step.entity.key)}</span>
-								{@render markers(step.goal, step.active)}
-								{@render cost(
-									`${formatCost(step.cost)}${step.progress ? ' left' : ''}`,
-									`${formatCostFull(step.cost)} research points still needed${step.progress ? ` (${formatCostFull(step.progress)} put in)` : ''}`
-								)}
-								{@render noAction()}
-							</li>
-						{/each}
-					</ol>
+					<details class="mt-4" open={!plan.next.length}>
+						<summary
+							class="cursor-pointer py-1 text-sm font-medium select-none hover:underline focus-visible:outline-ring"
+						>
+							Full research order ({plan.steps.length})
+						</summary>
+						<ol class="mt-2 grid gap-0.5">
+							{#each plan.steps as step (step.entity.key)}
+								{@render stepRow(step, false)}
+							{/each}
+						</ol>
+					</details>
 				{:else if goals.length && goals.every((key) => view.status(key) === 'done')}
 					<p class="mt-4 flex items-center gap-2 text-muted-foreground">
 						<CircleCheck class="size-4" /> All goals are researched.

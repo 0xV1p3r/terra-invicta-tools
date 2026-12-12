@@ -93,14 +93,11 @@ impl<'d> CampaignPlan<'d> {
         let graph = view.research_graph();
         let status: BTreeMap<String, PlanStatus> = graph.nodes().iter().map(|&id| (refs::key(view, id), self.status(&planner, id))).collect();
         let plan = planner.plan(&r.goals, &r.picks);
-        let goals: HashSet<EntityId> = r.goals.iter().copied().collect();
-        let unblocks = plan.unblocks();
         let (mut tech_cost, mut project_cost) = (0.0, 0.0);
         let steps: Vec<PlanStep> = plan
             .steps
             .iter()
-            .zip(&unblocks)
-            .map(|(&id, &unblocks)| {
+            .map(|&id| {
                 let (progress, active) = r.points.get(&id).copied().unwrap_or((0.0, false));
                 let cost = self.remaining_cost(&planner, id);
                 if view.kind(id) == model::Kind::Tech {
@@ -113,19 +110,17 @@ impl<'d> CampaignPlan<'d> {
                     cost,
                     progress,
                     active,
-                    status: self.status(&planner, id),
-                    unblocks,
-                    goal: goals.contains(&id),
                 }
             })
             .collect();
-        let mut next: Vec<(usize, usize, String)> = steps
+        let mut next: Vec<_> = steps
             .iter()
-            .enumerate()
-            .filter(|(_, s)| s.status == PlanStatus::Available)
-            .map(|(i, s)| (s.unblocks, i, s.entity.key.clone()))
+            .zip(plan.unblocks())
+            .filter(|(step, _)| status[&step.entity.key] == PlanStatus::Available)
             .collect();
-        next.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        // Stable sort preserves research order for ties.
+        next.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+        let next = next.into_iter().map(|(step, _)| step.entity.key.clone()).collect();
         let choices = plan
             .choices
             .iter()
@@ -145,7 +140,7 @@ impl<'d> CampaignPlan<'d> {
         PlanResult {
             status,
             steps,
-            next: next.into_iter().map(|(_, _, k)| k).collect(),
+            next,
             choices,
             tech_cost,
             project_cost,
@@ -524,7 +519,7 @@ mod tests {
         assert_eq!(plan.unknown, vec!["TITechTemplate:NoSuchTech".to_string()]);
         let keys: Vec<&str> = plan.steps.iter().map(|s| s.entity.key.as_str()).collect();
         assert_eq!(keys, up_to.iter().map(String::as_str).collect::<Vec<_>>());
-        assert!(plan.steps.last().unwrap().goal);
+        assert_eq!(keys.last(), Some(&goal));
         assert!(!plan.next.is_empty());
         assert!(plan.tech_cost > 0.0);
 

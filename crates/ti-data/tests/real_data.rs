@@ -567,3 +567,40 @@ fn scenario_space_bodies_use_their_variant() {
         assert_eq!(devana, if tagged("PostApoc") { "101742 Mokosh" } else { "101742 Devana" }, "{}", s.data_name);
     }
 }
+
+#[test]
+fn every_plan_satisfies_prerequisites_in_order() {
+    use std::collections::HashSet;
+    use ti_data::{Planner, Progress};
+
+    let ds = data_or_skip!();
+    for scenario in ds.scenarios() {
+        let scope = Scope::scenario(scenario.idx);
+        let all = ds.view(scope);
+        for scope in std::iter::once(scope).chain(all.entities(model::FACTION).map(|id| scope.with_faction(id))) {
+            let view = ds.view(scope);
+            let graph = view.research_graph();
+            let empty = Progress::new();
+            let planner = Planner::new(&view, &empty);
+            for &goal in graph.nodes() {
+                let plan = planner.plan(&[goal], &Default::default());
+                if !graph.is_obtainable(goal) {
+                    assert_eq!(plan.unreachable, [goal]);
+                    assert!(plan.steps.is_empty());
+                    continue;
+                }
+                assert_eq!(plan.steps.last(), Some(&goal));
+                let mut done = HashSet::new();
+                for step in plan.steps {
+                    for group in graph.requirements(step) {
+                        assert!(
+                            group.options.iter().any(|id| done.contains(id)),
+                            "{scope:?}: {goal:?} missing prerequisite for {step:?}"
+                        );
+                    }
+                    assert!(done.insert(step), "{scope:?}: {goal:?} repeats {step:?}");
+                }
+            }
+        }
+    }
+}

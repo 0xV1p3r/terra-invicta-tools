@@ -11,7 +11,9 @@
 
 ---
 
-Browse the research tree, a wiki of game entities and a map of the solar system. More tools will follow.
+Pick a research goal and see what you still need, how much it costs and what to research next. Import a save or mark completed research yourself.
+
+You can also explore the full tech tree, look up unlocks in the wiki and browse the solar system without creating a campaign.
 
 ## Install
 
