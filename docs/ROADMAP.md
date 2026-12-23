@@ -2,6 +2,8 @@
 
 Proposed delivery plan for v0.2 and v0.3. The starting point is the unreleased planner and save importer. Each numbered item is a reviewable change with a release check. Version numbers describe proposed scope, with no release dates implied.
 
+**What comes next:** [Campaign companion to v1.0](ROADMAP-0.4-1.0.md) plans v0.4 (campaign history), v0.5 (solar expansion), v0.6 (ship designer) and v1.0.
+
 | Release | Player outcome | Release gate |
 | --- | --- | --- |
 | v0.2 | Update a campaign and trust the next research recommendation | A second save changes the route, costs and unlock explanations consistently. The player can undo the update. |
@@ -169,3 +171,5 @@ Defer scatter plots, persistent shortlists and whole-ship calculations until the
 Reuse the normalized research snapshot and difference calculation from 2.4. Store game date separately from local import time. Keep stable keys, completion counts, investment, discovery evidence, research speed and source version. Keep goals and picks independent of historical observations.
 
 Begin v0.4 with a read-only timeline of accepted imports. Define retention, duplicate handling, branching after an older save and deletion before accumulating history. Estimate rates only across compatible observations with advancing game dates. Defer resource accounting and completion forecasts until their source data is validated.
+
+The detailed plan is in [v0.4 — Campaign companion](ROADMAP-0.4-1.0.md#v04--campaign-companion).
