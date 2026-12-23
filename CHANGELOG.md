@@ -10,13 +10,13 @@
 - **Update from a save**: preview what a newer save changes before you apply it, link a save to a campaign you marked by hand, or choose another file. An update replaces completed research, including manual changes, and keeps goals, route choices and the name. The app asks before a rollback or a likely switch of playthrough. You can undo the last update, also after a restart.
 - **Projects not unlocked yet**: in an imported campaign, projects whose prerequisites are met but that the game has not unlocked stay out of "Research next". The plan says whether one awaits discovery or missed its last roll, but only where the game would show it to you.
 - **Goals from the wiki**: add a tech or project to a campaign's goals from its wiki page, view the plan and go back. A campaign you create on the way becomes active at once, even if you then cancel adding the goal.
-- **Equipment page** (in development): compare ship parts, weapons and hab modules, with or without a campaign. In a campaign, see how much research each item adds to the plan and add it as a goal. Missile damage is a reference at full delta-v, not the damage of a hit.
+- **Equipment page**: compare two to four ship parts, weapons or hab modules side by side, with or without a campaign. In a campaign, see how much research each item adds to the plan, choose its route and add it as a goal, for a drive together with a power plant that fits. The campaign you choose there becomes the active one. Missile damage is a reference at full delta-v, not the damage of a hit.
 - **[Player guide](https://github.com/0xV1p3r/terra-invicta-tools/blob/main/docs/PLAYER_GUIDE.md)**: planning, save updates and undo, and the limits of the numbers.
 
 ### Fixed
 
 - Wiki stats of ship equipment:
-  - Required power was missing for many drives. Pulse drives now show 0 because they power themselves, although the game files list a demand.
+  - Required power was missing for many drives. Pulse drives now show 0, although the game files list a demand: the app takes them to power themselves, which hasn't been confirmed in the running game.
   - Armor resistances now show the damage taken off: a listed 0.75 reads as 25%, not 75%. This follows our reading of the game's rules and hasn't been checked against its armor tooltip.
   - Magnetic guns now show damage, worked out at muzzle velocity against a target at rest.
 

@@ -107,9 +107,7 @@ A goal for repeatable research covers its first completion only. Research that c
 
 ## Compare equipment
 
-> The Equipment page is still in development and not in a release yet. Labels and details may change.
-
-The page has a table for each kind of ship part and weapon, and for hab modules. Pin two to four items of one kind to see them side by side.
+The Equipment page has a table for each kind of ship part and weapon, and for hab modules. Tick two to four items of one kind to pin them, then choose **Compare** to see them side by side. Pins stay while you filter, open the wiki or plan, or change the scope. An item that the new scope doesn't have stays pinned and says so.
 
 ### With or without a campaign
 
@@ -118,11 +116,18 @@ The page has a table for each kind of ship part and weapon, and for hab modules.
 | Without a campaign | Stats and the project that unlocks each item, for the scenario and faction you select |
 | In a campaign | The same for the campaign's scenario and faction, plus where the research stands and what it would add to the plan |
 
+Choose the campaign, or **Without a campaign**, in the toolbar. A campaign you choose there becomes the active one, so the Plan page switches to it too.
+
 **Additional RP** is what the current plan would grow by if you added that item as the last goal. Steps already in the plan are not counted again. Don't add up the figures of two items, because they can share research.
 
-**Plan…** previews the new steps, points and route choices. Goals and choices are saved together when you add them, not before. Choosing or creating a campaign in that dialog makes it active at once, even if you then cancel.
+**Plan…** previews the new steps, points and route choices. Goals and choices are saved together when you add them, not before. Without a campaign on the page, the dialog asks for one first. Choosing or creating it there makes it active at once, even if you then cancel.
 
-Research is only part of what you need. The game decides when a project is offered, and building also takes resources and a suitable design or site. A drive may also need a power plant. The preview lists plants that fit.
+- For each new requirement with several options, pick one or select **Auto**. You can't add the goal before that.
+- A choice the campaign has made already stays unless you pick another option. To leave it to Auto again, use **Choices** on the Plan page.
+- If the spoiler setting hides one of the options, Auto decides and the dialog doesn't ask.
+- **View plan** opens the Plan page. **Back to equipment** or **Back to comparison** returns to where you were.
+
+Research is only part of what you need. The game decides when a project is offered, and building also takes resources and a suitable design or site. A drive may also need a power plant. The preview lists plants that fit, and you can tick one to plan it together with the drive.
 
 ### Read the numbers
 
@@ -135,12 +140,12 @@ Most stats come straight from the game files. Some are worked out from the game'
 - **Laser and particle weapon damage** is the energy leaving the weapon. The effect at range also depends on the beam.
 - **Armor resistances** show the damage taken off. The game files list 0.75, which the app reads as 25%. This has not been checked against the game's armor tooltip.
 - **Points to halve X-ray or baryonic damage**: fewer is better.
-- **Required power** is 0 for chemical, pulse and nuclear salt water drives, which power themselves. For pulse drives the game files also list a demand, which the app ignores.
+- **Required power** is worked out by the app from thrust, exhaust velocity and efficiency. It counts chemical, pulse and nuclear salt water drives as 0, taking them to power themselves. For pulse drives the game files list a demand instead, which the app ignores. The 0 has not been confirmed in the running game, so check a pulse drive in the ship designer before you rely on it.
 - **Drive mass** of 0 means the drive adds no mass of its own. Its power plant still does.
-- **Drive stats** depend on the number of thrusters. Set the same number before you compare.
+- **Drive stats** depend on the number of thrusters. The table starts at the fewest each drive can have. Choose a number to see every drive at the same count.
 - **Hab modules** show base values. Solar output and mass can depend on the site, and research bonuses of several modules may add up to less than their sum.
 
-If the game data doesn't say clearly what unlocks an item, it reads **Unlock unknown** and can't be planned from this page.
+If the game data doesn't say clearly what unlocks an item, it reads **Unlock unknown** and can't be planned from this page. **Unlock hidden** means the spoiler setting hides what unlocks it.
 
 ## Privacy and files
 
