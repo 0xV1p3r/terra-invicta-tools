@@ -14,6 +14,8 @@
 	import PlanPanel from '#lib/components/plan/PlanPanel.svelte';
 	import PlanToolbar from '#lib/components/plan/PlanToolbar.svelte';
 	import { planUi } from '#lib/components/plan/plan-ui.svelte.ts';
+	import EquipmentPage from '#lib/components/equipment/EquipmentPage.svelte';
+	import EquipmentScope from '#lib/components/equipment/EquipmentScope.svelte';
 	import DetailPanel from '#lib/components/detail/DetailPanel.svelte';
 	import Onboarding from '#lib/components/onboarding/Onboarding.svelte';
 	import UpdateNotice from '#lib/components/onboarding/UpdateNotice.svelte';
@@ -36,13 +38,23 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { extraction } from '#lib/extraction.svelte.ts';
-	import { app, switchData } from '#lib/state.svelte.ts';
+	import { app, isMapKey, switchData } from '#lib/state.svelte.ts';
 
 	// The map mounts on first use and then stays (like the tree) so switching back is instant.
 	let mapMounted = $state(false);
 	$effect(() => {
 		if (app.page === 'map') mapMounted = true;
 	});
+
+	/**
+	 * The equipment page has no use for the details of research and bodies selected elsewhere,
+	 * which would only take room from the table; the selection is still there on their pages.
+	 */
+	const detailed = $derived(
+		app.selected !== null &&
+			(app.page !== 'equipment' ||
+				!(isMapKey(app.selected) || /^TI(Tech|Project)Template:/.test(app.selected)))
+	);
 
 	/** The tree on screen, for the view controls (null while a new view loads). */
 	let treeGraph = $state.raw<TreeGraph | null>(null);
@@ -210,7 +222,9 @@
 						? 'Map toolbar'
 						: app.page === 'plan'
 							? 'Plan toolbar'
-							: 'Tree toolbar'}
+							: app.page === 'equipment'
+								? 'Equipment toolbar'
+								: 'Tree toolbar'}
 					{@attach pinUtilities}
 				>
 					<!-- Side panel toggles sit outermost, on their panel's side. -->
@@ -253,6 +267,8 @@
 					-->
 					{#if app.page === 'plan'}
 						<PlanToolbar />
+					{:else if app.page === 'equipment'}
+						<EquipmentScope />
 					{:else}
 						<ScopeBar />
 					{/if}
@@ -267,7 +283,7 @@
 						<PillDivider />
 						<SettingsDialog {chooseDataDir} {switchBuild} {extract} />
 						<Tip
-							text={app.selected
+							text={detailed
 								? app.panelOpen
 									? 'Hide details panel'
 									: 'Show details panel'
@@ -275,7 +291,9 @@
 									? 'Select a body to see its details'
 									: app.page === 'plan' && !app.planning
 										? 'Open a campaign to plan its research'
-										: 'Select a tech or project to see its details'}
+										: app.page === 'equipment'
+											? 'Search for an entity to see its details'
+											: 'Select a tech or project to see its details'}
 						>
 							<!-- aria-disabled rather than disabled, so keyboard users can reach the explanation. -->
 							<Button
@@ -284,9 +302,9 @@
 								class="{pillIcon} aria-disabled:cursor-default aria-disabled:opacity-40 aria-disabled:hover:bg-transparent"
 								aria-label="Details panel"
 								aria-pressed={app.panelOpen}
-								aria-disabled={!app.selected}
+								aria-disabled={!detailed}
 								onclick={() => {
-									if (app.selected) app.panelOpen = !app.panelOpen;
+									if (detailed) app.panelOpen = !app.panelOpen;
 								}}
 							>
 								{#if app.panelOpen}<PanelRightClose />{:else}<PanelRightOpen />{/if}
@@ -317,12 +335,17 @@
 							<PlanEmpty />
 						</main>
 					{/if}
+					{#if app.page === 'equipment'}
+						<main class="min-w-0 flex-1">
+							<EquipmentPage />
+						</main>
+					{/if}
 					{#if mapMounted}
 						<main class="min-w-0 flex-1" class:hidden={app.page !== 'map'}>
 							<SolarMap />
 						</main>
 					{/if}
-					{#if app.panelOpen && app.selected}
+					{#if app.panelOpen && detailed}
 						<div class="w-[420px] shrink-0">
 							<DetailPanel />
 						</div>

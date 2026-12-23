@@ -30,8 +30,8 @@ export type ViewKind = ViewSpec['kind'];
 /** What the tree canvas shows: the tree page's view, or the plan page's path. */
 export type CanvasView = ViewSpec | { kind: 'path' };
 
-/** Top-level page: the research tree, the research plan or the solar system map. */
-export type Page = 'tree' | 'plan' | 'map';
+/** Top-level page: the research tree, the research plan, equipment or the solar system map. */
+export type Page = 'tree' | 'plan' | 'equipment' | 'map';
 
 /** The plan page's canvas: only the research the plan still needs, or the whole tree. */
 export type PlanCanvas = 'path' | 'full';
@@ -127,12 +127,18 @@ class AppState {
 		return this.page === 'plan' && campaign.scope !== null;
 	}
 
+	/** The equipment page shows the active campaign's scope and distances (else the scope bar's). */
+	equipmentInCampaign = $state(true);
+
 	/**
-	 * The scope the current page shows its data in: the campaign's on the plan page, else the
-	 * scope bar's. The language is always the one from the settings.
+	 * The scope the current page shows its data in: the campaign's on the plan page (and on the
+	 * equipment page, see `equipmentInCampaign`), else the scope bar's. The language is always the
+	 * one from the settings.
 	 */
 	get dataScope(): ScopeArgs {
-		const plan = this.page === 'plan' ? campaign.scope : null;
+		const inCampaign =
+			this.page === 'plan' || (this.page === 'equipment' && this.equipmentInCampaign);
+		const plan = inCampaign ? campaign.scope : null;
 		return plan ? { ...plan, lang: this.scope.lang } : this.scope;
 	}
 

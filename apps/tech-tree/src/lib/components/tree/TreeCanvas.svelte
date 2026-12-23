@@ -45,6 +45,9 @@
 	/** The tree page's filters apply (the plan page has none of its own besides "Completed"). */
 	const filtered = $derived(app.page === 'tree' && view.kind === 'full');
 
+	/** The equipment page's scope is not the tree's, which waits hidden behind it. */
+	const scope = $derived($state.snapshot(app.page === 'equipment' ? app.scope : app.dataScope));
+
 	/** Everything the current view depends on; a loaded graph is only "current" for its key. */
 	const request = $derived(
 		view.kind === 'path'
@@ -58,7 +61,7 @@
 			: view.kind === 'subtree'
 				? {
 						kind: 'subtree' as const,
-						scope: $state.snapshot(app.dataScope),
+						scope,
 						args: {
 							root: view.root,
 							direction: view.direction,
@@ -68,12 +71,12 @@
 						mergeEdges: settings.mergeLinks
 					}
 				: view.kind === 'focus'
-					? { kind: 'focus' as const, scope: $state.snapshot(app.dataScope), root: view.root }
+					? { kind: 'focus' as const, scope, root: view.root }
 					: {
 							kind: 'full' as const,
 							layout: view.layout,
 							mergeEdges: settings.mergeLinks,
-							scope: $state.snapshot(app.dataScope),
+							scope,
 							// Highlight mode loads everything and dims non-matches (layout stays put).
 							filter: settings.filterMode === 'highlight' || !filtered ? NO_FILTER : app.filter
 						}
