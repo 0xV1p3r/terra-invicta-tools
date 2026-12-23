@@ -15,7 +15,7 @@ use ti_data::{EntityId, Texts, View};
 use crate::dto::{Campaign, PlanStatus, ScopeArgs};
 use crate::error::{CmdError, CmdResult};
 use crate::plan::{CampaignPlan, Distances};
-use crate::refs::{self, entity_ref};
+use crate::refs::entity_ref;
 use crate::scope;
 use crate::state::{AppState, Backend};
 use dto::*;
@@ -318,6 +318,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::commands::tests::backend;
     use crate::dto::Completion;
+    use crate::refs;
 
     /// A campaign of faction F in scenario S.
     pub fn campaign(goals: &[&str]) -> Campaign {
