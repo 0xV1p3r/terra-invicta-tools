@@ -1,6 +1,10 @@
 //! A campaign's research plan: its scope, its state resolved against that scope, and every
 //! query the planner commands need ([`CampaignPlan`]).
 
+mod goals;
+
+pub use goals::Distances;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 

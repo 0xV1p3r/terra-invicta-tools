@@ -11,6 +11,7 @@
 //! * `properties` – filterable tech/project properties (effects, unlocks)
 //! * `assets`   – `tiasset://` protocol for images
 //! * `campaigns` – saved campaigns and importing game saves
+//! * `equipment` – comparison tables of ship parts and hab modules, and planning their research
 //! * `save_update` – previewing a campaign's update from a save and its undo, recent saves
 //! * `plan`     – a campaign's research plan (`CampaignPlan`)
 //! * `extraction` – in-app extraction with `ti-extract`, game detection, deleting builds
@@ -22,6 +23,7 @@ mod commands;
 mod discovery;
 mod dto;
 mod effects;
+mod equipment;
 mod error;
 mod extraction;
 #[cfg(test)]
@@ -384,7 +386,9 @@ pub fn run() {
             import_save,
             preview_save,
             preview_undo,
-            recent_saves
+            recent_saves,
+            equipment::get_equipment,
+            equipment::preview_goals
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

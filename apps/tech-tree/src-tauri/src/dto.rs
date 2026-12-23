@@ -766,7 +766,7 @@ pub struct LagrangePointInfo {
 #[allow(dead_code)]
 #[derive(ts_rs::TS)]
 #[ts(export, export_to = "../../src/lib/generated/", rename = "EntityKey", type = "string")]
-struct EntityKey(String);
+pub(crate) struct EntityKey(String);
 
 /// The game's research categories. The values are raw `techCategory` strings of the
 /// records: a build adding a category would send a name outside this union (the UI falls

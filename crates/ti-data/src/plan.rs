@@ -138,8 +138,8 @@ impl Plan {
         self.steps.iter().copied().find(|s| self.needs(*s).contains(&id))
     }
 
-    /// `id` (a step) and the steps it needs, transitively, in research order.
-    fn chain(&self, id: EntityId) -> Vec<EntityId> {
+    /// `id` and the steps it needs, transitively, in research order (empty if `id` is no step).
+    pub fn chain(&self, id: EntityId) -> Vec<EntityId> {
         let mut wanted = HashSet::from([id]);
         // Steps come after what they need, so one pass from the back finds them all.
         for s in self.steps.iter().rev() {
