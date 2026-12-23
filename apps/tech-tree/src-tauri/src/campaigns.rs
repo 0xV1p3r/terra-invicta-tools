@@ -164,6 +164,9 @@ pub fn research_of(b: &Backend, lang: &str, path: &str, save: &Save) -> CmdResul
             })
             .collect(),
         available: research.unlocked,
+        pending: research.discovery.pending.map(Vec::from_iter),
+        missed: research.discovery.missed.map(Vec::from_iter),
+        shows_discovery: research.discovery.shown,
         completed: Some(completed.clone()),
         campaign_started: save
             .campaign_started

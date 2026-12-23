@@ -196,6 +196,17 @@ The initial snapshot below omits nation state. Nation-existence requirements the
 
 `monthlyTriggerValue` is a rolling unlock parameter, not progress toward researching the project. `showTriggeredProjects` also matters when deciding whether to display pending projects. Keep other factions' project details out of the default player view, and apply the game's visibility rules before revealing undiscovered project names. Full saves contain information beyond what the player can currently see.
 
+### Unlock evidence and what the game shows
+
+Checked against build `25216249` (`TIFactionState`, `TIProjectTemplate` and `ResearchScreenController` decompiled again) and its English strings.
+
+- `RollToAddProjectTrigger` runs only once a project's requirements are met. A success adds it to `activeProjectTriggers` and takes it off `missedProjects`. A failure adds it to `missedProjects`. `Project_ReviewFailedProjects` rolls the missed ones again.
+- `AddAvailableProject` removes the project from both lists. If a save lists an unlocked project in one of them anyway, `availableProjectNames` decides.
+- The research screen shows either list only if the campaign option `showTriggeredProjects` is on ("Display the status of projects that have been triggered and not yet unlocked or have been missed by your faction"). It checks triggered before missed. The default in `TIGlobalConfig` is off.
+- `TIProjectTemplate.ShouldHide` keeps a project off that screen entirely, unless completed: projects of other factions, Xenology projects and projects with Xenology in their chain until available, unmet objectives, and unmet milestones of the project or its chain.
+
+The app keeps both lists and the option as saved, and tells the evidence only if the option is known to be on and the project can't be hidden. Milestones and objectives are not read from saves, so any project with one counts as hidden, and so does all that builds on it until the gated project is unlocked or completed. Everything else reads "Unlock unknown". A list the save lacks, or that an older app version did not record, is unknown rather than empty.
+
 ## Joining the existing static data
 
 This repository already extracts templates into `data/<SteamBuildId>/` and exposes them through `crates/ti-data`. Reuse that work:
@@ -302,6 +313,8 @@ The inventory records direct save observations. The following inspected methods 
 | `PavonisInteractive.TerraInvicta/TechProgress.cs` | Accumulated research, contributions and progress fraction. |
 | `ProjectProgress.cs`, `ProjectTrigger.cs` | Saved project progress and trigger fields. |
 | `PavonisInteractive.TerraInvicta/TIFactionState.cs`, `ProjectPaused`, `SetProjectInSlot`, `AddCompletedProject`, `TotalResearchWeights` | Paused slots, repeat history and allocation weights. |
+| `PavonisInteractive.TerraInvicta/TIFactionState.cs`, `RollToAddProjectTrigger`, `AddAvailableProject`, `RemoveMissedProjectFromList` | Life of pending and missed projects. |
+| `TIProjectTemplate.cs`, `ShouldHide`; `PavonisInteractive.TerraInvicta/ResearchScreenController.cs` | What the research screen shows of them. |
 | `TITechTemplate.cs`, `TIProjectTemplate.cs`, `GetResearchCost` | Speed and repeat cost scaling. |
 | `PavonisInteractive.TerraInvicta/TIGlobalValuesState.cs`, `GetResearchSpeedModifier` | Numeric customization multiplier. |
 | Repository `crates/ti-data/src/{dataset,view,graph}.rs` and [game-semantics.md](game-semantics.md) | Template identities, scenario resolution and dependency semantics. |

@@ -4,10 +4,13 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use ti_data::{Choice, EntityId, Picks, Plan, Planner, Progress, Status, Texts, View, model};
+use ti_data::{Choice, Discovery, EntityId, Picks, Plan, Planner, Progress, Status, Texts, View, model};
 
 use crate::commands::{GraphLayout, build_graph};
-use crate::dto::{Campaign, Completion, PlanChange, PlanChoice, PlanNext, PlanOption, PlanResult, PlanStatus, PlanStep, ScopeArgs, TreeGraph, Unmarked};
+use crate::discovery;
+use crate::dto::{
+    Campaign, Completion, DiscoveryEvidence, PlanChange, PlanChoice, PlanNext, PlanOption, PlanResult, PlanStatus, PlanStep, ScopeArgs, TreeGraph, Unmarked,
+};
 use crate::error::{CmdError, CmdResult};
 use crate::refs::{self, entity_ref};
 use crate::scope;
@@ -36,6 +39,8 @@ struct Resolved {
     active: HashSet<EntityId>,
     /// From an imported save: the projects it has unlocked.
     unlocked: Option<HashSet<EntityId>>,
+    /// From an imported save: what it records about the other projects.
+    discovery: Discovery,
     research_speed: f64,
     unknown: Vec<String>,
 }
@@ -80,6 +85,19 @@ impl<'d> CampaignPlan<'d> {
             Status::Locked => PlanStatus::Locked,
             Status::Unobtainable => PlanStatus::Unobtainable,
         }
+    }
+
+    /// Why the projects with status [`PlanStatus::NotUnlocked`] are not unlocked, where that may
+    /// be told.
+    fn discovery(&self, status: &BTreeMap<String, PlanStatus>) -> BTreeMap<String, DiscoveryEvidence> {
+        let r = &self.state;
+        let open = |id| r.progress.is_done(id) || r.unlocked.as_ref().is_some_and(|u| u.contains(&id));
+        status
+            .iter()
+            .filter(|(_, status)| **status == PlanStatus::NotUnlocked)
+            .map(|(key, _)| (key.clone(), r.discovery.evidence(key).into()))
+            .filter(|(key, evidence)| *evidence != DiscoveryEvidence::Unknown && discovery::tellable(&self.view, &self.spoilers, key, open))
+            .collect()
     }
 
     /// Status of every tech and project and the plan for the goals.
@@ -134,6 +152,7 @@ impl<'d> CampaignPlan<'d> {
             })
             .collect();
         PlanResult {
+            discovery: self.discovery(&status),
             status,
             steps,
             next,
@@ -325,6 +344,7 @@ fn resolve(view: &View<'_>, campaign: &Campaign) -> Resolved {
         points,
         active,
         unlocked,
+        discovery: save.map(discovery::of_link).unwrap_or_default(),
         research_speed: ti_data::research_speed(save.map(|s| s.research_speed)),
         unknown,
     }
@@ -559,6 +579,9 @@ mod tests {
                     })
                     .collect(),
                 available: research.unlocked,
+                pending: research.discovery.pending.map(Vec::from_iter),
+                missed: research.discovery.missed.map(Vec::from_iter),
+                shows_discovery: research.discovery.shown,
                 ..SaveLink::default()
             }),
             ..campaign()
@@ -601,6 +624,68 @@ mod tests {
     }
 
     #[test]
+    fn a_project_is_explained_while_it_waits_and_recommended_once_available() {
+        use planning::LAB;
+        let ds = planning::dataset();
+        let open = |save: &ti_save::Save| {
+            let c = imported(&ds, save, &[planning::SHIP]);
+            // as reopened from disk
+            let c: Campaign = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+            let r = plan(&ds, &c).result();
+            (
+                r.status[LAB],
+                r.discovery.get(LAB).copied(),
+                r.next.iter().map(|n| n.key.clone()).collect::<Vec<_>>(),
+            )
+        };
+        let lists = |pending: &[&str], missed: &[&str], shown: Option<bool>| ti_save::Save {
+            pending_projects: Some(strings(pending)),
+            missed_projects: Some(strings(missed)),
+            shows_triggered_projects: shown,
+            ..planning::first_save()
+        };
+        let waiting = |evidence| (PlanStatus::NotUnlocked, evidence, vec![]);
+        use DiscoveryEvidence::{Missed, Pending};
+        assert_eq!(open(&lists(&["Lab"], &[], Some(true))), waiting(Some(Pending)));
+        assert_eq!(open(&lists(&[], &["Lab"], Some(true))), waiting(Some(Missed)));
+        assert_eq!(open(&lists(&["Lab"], &["Lab"], Some(true))), waiting(Some(Pending)));
+        // in no list, not shown in the game, or not recorded
+        assert_eq!(open(&lists(&[], &[], Some(true))), waiting(None));
+        assert_eq!(open(&lists(&["Lab"], &[], Some(false))), waiting(None));
+        assert_eq!(open(&lists(&["Lab"], &[], None)), waiting(None));
+        assert_eq!(open(&planning::first_save()), waiting(None));
+        // the available list has the last word
+        let unlocked = ti_save::Save {
+            available_projects: strings(&["Repeat", "Lab"]),
+            ..lists(&["Lab"], &["Lab"], Some(true))
+        };
+        assert_eq!(open(&unlocked), (PlanStatus::Available, None, strings(&[LAB])));
+    }
+
+    #[test]
+    fn evidence_leaves_locked_completed_and_hidden_projects_alone() {
+        use planning::{LAB, REPEAT, SHIP};
+        let ds = planning::dataset();
+        let save = ti_save::Save {
+            pending_projects: Some(strings(&["Lab", "Ship", "Repeat", "Modded"])),
+            missed_projects: Some(vec![]),
+            shows_triggered_projects: Some(true),
+            finished_projects: strings(&["Repeat"]),
+            ..planning::first_save()
+        };
+        let c = imported(&ds, &save, &[SHIP]);
+        let mut p = plan(&ds, &c);
+        let result = p.result();
+        // Ship still needs Lab, Repeat was completed (and is unlocked again), Modded is unknown
+        assert_eq!(result.discovery, BTreeMap::from([(LAB.to_string(), DiscoveryEvidence::Pending)]));
+        assert_eq!((result.status[SHIP], result.status[REPEAT]), (PlanStatus::Locked, PlanStatus::Done));
+        assert!(result.unknown.is_empty());
+        // a spoiler's reason is not told, whatever the settings show
+        p.spoilers = Arc::new(HashSet::from([p.id(LAB).unwrap()]));
+        assert!(p.result().discovery.is_empty());
+    }
+
+    #[test]
     fn manual_campaigns_plan_without_a_save() {
         let ds = planning::dataset();
         let mut c = imported(&ds, &planning::first_save(), &[planning::SHIP, planning::REPEAT]);
@@ -609,6 +694,7 @@ mod tests {
         // full costs, and nothing is held back for an unlock the campaign knows nothing about
         assert_eq!(costs(&result), [(planning::LAB, 600.0), (planning::SHIP, 1000.0), (planning::REPEAT, 10.0)]);
         assert_eq!(result.status[planning::LAB], PlanStatus::Available);
+        assert!(result.discovery.is_empty());
         assert_eq!(result.research_speed, 1.0);
 
         // a repeatable goal is met by one completion; the next one costs more

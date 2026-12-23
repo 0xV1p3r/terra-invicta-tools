@@ -949,6 +949,20 @@ pub struct SaveLink {
     /// Projects unlocked for the faction (the game's authority on project availability).
     #[cfg_attr(test, ts(as = "Vec<EntityKey>"))]
     pub available: Vec<String>,
+    /// Projects waiting to unlock (`None`: not recorded, by the save or the app version that
+    /// imported it). For the backend, which decides what may be told of it
+    /// (`PlanResult::discovery`): the game may hide it from the player.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable, as = "Option<Vec<EntityKey>>"))]
+    pub pending: Option<Vec<String>>,
+    /// Projects whose last unlock roll failed. See `pending`.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable, as = "Option<Vec<EntityKey>>"))]
+    pub missed: Option<Vec<String>>,
+    /// The campaign option to show pending and missed projects in the game (`None`: not known).
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub shows_discovery: Option<bool>,
     /// The completions as imported, to tell later manual edits (`None`: imported by an app
     /// version that did not record them).
     #[serde(default)]
@@ -1003,6 +1017,10 @@ pub struct ResearchPreview {
     pub newly_available: Vec<ResearchItem>,
     /// Projects no longer unlocked, other than by completing them.
     pub no_longer_available: Vec<ResearchItem>,
+    /// Other projects that started waiting to unlock, or missed their roll, where the game shows it.
+    pub discovery: Vec<DiscoveryChange>,
+    /// The campaign's save link did not record what is waiting or missed; the new state does.
+    pub adds_discovery: bool,
     pub progress: Vec<ProgressChange>,
     /// The save's game date is before the campaign's current save.
     pub older: bool,
@@ -1049,6 +1067,31 @@ pub struct CompletionChange {
     pub to: u32,
     /// The current count was set by hand, so applying discards a manual edit.
     pub manual: bool,
+}
+
+/// A project that is not unlocked, and what is known of it before and after.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/lib/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoveryChange {
+    pub item: ResearchItem,
+    pub from: DiscoveryEvidence,
+    pub to: DiscoveryEvidence,
+}
+
+/// Why a project with its prerequisites met is not unlocked, as far as the game shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/lib/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub enum DiscoveryEvidence {
+    /// Waiting to unlock.
+    Pending,
+    /// The last unlock roll failed. The game can roll again.
+    Missed,
+    /// Not recorded, or the game may not show it.
+    Unknown,
 }
 
 /// Points in unfinished research, before and after (`None` = nothing put in).
@@ -1222,6 +1265,10 @@ pub struct PlanResult {
     /// Every tech and project of the campaign's scope.
     #[cfg_attr(test, ts(as = "std::collections::HashMap<EntityKey, PlanStatus>"))]
     pub status: std::collections::BTreeMap<String, PlanStatus>,
+    /// Why projects with status `notUnlocked` are not unlocked, where that may be told. It is
+    /// unknown for the others.
+    #[cfg_attr(test, ts(as = "std::collections::HashMap<EntityKey, DiscoveryEvidence>"))]
+    pub discovery: std::collections::BTreeMap<String, DiscoveryEvidence>,
     pub steps: Vec<PlanStep>,
     /// The available steps, most unblocking first, then in plan order: what to research next.
     pub next: Vec<PlanNext>,

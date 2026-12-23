@@ -1,8 +1,8 @@
 //! A game save's research state, read the way the game counts it.
 //!
 //! [`SaveResearch`] turns a [`ti_save::Save`] into completion counts, points in unfinished
-//! research and unlocked projects, keyed by [`entity_key`] so a campaign can persist it and
-//! rebuild [`Progress`](crate::Progress) per loaded dataset. Names the game data lacks (mods,
+//! research, unlocked projects and what is known of the others, keyed by [`entity_key`] so a
+//! campaign can persist it and rebuild [`Progress`](crate::Progress) per loaded dataset. Names the game data lacks (mods,
 //! other game versions) keep their keys; resolving them is the caller's concern.
 
 use std::collections::BTreeMap;
@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use ti_save::Save;
 
 use crate::dataset::{EntityId, entity_key};
+use crate::discovery::Discovery;
 use crate::model;
 use crate::view::View;
 
@@ -31,6 +32,8 @@ pub struct SaveResearch {
     pub points: Vec<SavePoints>,
     /// Projects unlocked for the faction (the game's authority on project availability).
     pub unlocked: Vec<String>,
+    /// What the save records about projects that are not unlocked.
+    pub discovery: Discovery,
     /// Campaign research speed, see [`research_speed`].
     pub research_speed: f64,
 }
@@ -73,6 +76,11 @@ impl SaveResearch {
             completed,
             points: techs.chain(projects).collect(),
             unlocked: save.available_projects.iter().map(|n| project(n)).collect(),
+            discovery: Discovery {
+                pending: save.pending_projects.as_ref().map(|names| names.iter().map(|n| project(n)).collect()),
+                missed: save.missed_projects.as_ref().map(|names| names.iter().map(|n| project(n)).collect()),
+                shown: save.shows_triggered_projects,
+            },
             research_speed: research_speed(save.research_speed),
         }
     }
@@ -206,6 +214,25 @@ mod tests {
         );
         assert_eq!(r.unlocked, ["TIProjectTemplate:R", "TIProjectTemplate:Once"]);
         assert_eq!(r.research_speed, 2.0);
+        assert_eq!(r.discovery, Discovery::default(), "the save has neither list");
+        let r = SaveResearch::new(
+            &ds.overview(),
+            &Save {
+                pending_projects: Some(strings(&["Theirs", "Modded"])),
+                missed_projects: Some(vec![]),
+                shows_triggered_projects: Some(false),
+                ..save
+            },
+        );
+        let pending = ["TIProjectTemplate:Modded", "TIProjectTemplate:Theirs"].map(String::from).into();
+        assert_eq!(
+            r.discovery,
+            Discovery {
+                pending: Some(pending),
+                missed: Some(Default::default()),
+                shown: Some(false),
+            }
+        );
 
         assert_eq!(research_speed(None), 1.0);
         for unusable in [0.0, -3.0, f64::NAN, f64::INFINITY, f64::MIN_POSITIVE] {

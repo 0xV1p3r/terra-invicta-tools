@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type {
 	Campaign,
+	DiscoveryEvidence,
 	EntityKind,
 	EntityRef,
 	PlanChoice,
@@ -25,6 +26,7 @@ const plan = {
 		't:5': 'locked',
 		't:6': 'unobtainable'
 	},
+	discovery: {},
 	steps: [
 		step('t:2', 10),
 		step('TIProjectTemplate:3', 20, 'project'),
@@ -83,18 +85,33 @@ describe('PlanView', () => {
 	});
 
 	it('words every status one way', () => {
-		expect(view.label('done')).toBe('Researched');
-		expect(view.label('available')).toBe('Prerequisites met');
-		expect(view.label('locked')).toBe('Needs other research first');
+		expect(view.label('t:1')).toBe('Researched');
+		expect(view.label('t:2')).toBe('Prerequisites met');
+		expect(view.label('t:4')).toBe('Needs other research first');
+		expect(view.label('t:9')).toBeUndefined();
+	});
+
+	it('tells why a project is not unlocked, as far as the plan does', () => {
+		const p = 'TIProjectTemplate:3';
+		const known = (evidence: DiscoveryEvidence) =>
+			new PlanView({ ...plan, discovery: { [p]: evidence, 't:2': evidence } }, campaign);
+		expect([known('pending'), known('missed'), view].map((v) => v.label(p))).toEqual([
+			'Awaiting discovery',
+			'Previous roll missed',
+			'Unlock unknown'
+		]);
+		expect(known('missed').summary(p)).toEqual(['Previous roll missed', 'Plan step 2']);
+		expect(known('missed').hint(p)).toContain('can roll again');
+		expect(view.hint(p)).toContain("isn't known");
+		// evidence never overrides that research can be started
+		expect(known('missed').label('t:2')).toBe('Prerequisites met');
+		expect(known('missed').hint('t:2')).toBeNull();
 	});
 
 	it('summarizes where research stands', () => {
 		expect(view.summary('t:1')).toEqual(['Researched ×2', 'Goal']);
 		expect(view.summary('t:2')).toEqual(['Prerequisites met', 'Plan step 1']);
-		expect(view.summary('TIProjectTemplate:3')).toEqual([
-			'Prerequisites met, but the save has not unlocked it yet',
-			'Plan step 2'
-		]);
+		expect(view.summary('TIProjectTemplate:3')).toEqual(['Unlock unknown', 'Plan step 2']);
 		// Locked and unobtainable research is most of the tree: no status words.
 		expect(view.summary('t:4')).toEqual(['Plan step 3', 'Goal']);
 		expect(view.summary('t:6')).toEqual([]);

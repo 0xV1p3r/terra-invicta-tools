@@ -23,6 +23,8 @@
 	const actions = $derived(campaign.actionsFor(entity.key));
 	const status = $derived(actions.status);
 	const StatusIcon = $derived(status ? STATUS_ICONS[status] : null);
+	/** Why the save has not unlocked it, if that is what it waits for. */
+	const hint = $derived(campaign.view.hint(entity.key));
 	const stepNumber = $derived(campaign.view.stepNumber(entity.key));
 	const count = $derived(campaign.view.completions(entity.key));
 	/** Same size as the detail panel's tree actions above, which share this 2-column grid. */
@@ -78,7 +80,7 @@
 						? 'fill-current'
 						: 'text-muted-foreground'}"
 				/>
-				{campaign.view.label(status)}
+				{campaign.view.label(entity.key)}
 			</span>
 		{:else if actions.planPending && campaign.loading}
 			<span class="flex items-center gap-1.5 text-muted-foreground">
@@ -95,6 +97,7 @@
 			</span>
 		{/if}
 	</div>
+	{#if hint}<p class="text-xs text-muted-foreground">{hint}</p>{/if}
 	{#if status && status !== 'unobtainable' && repeatable}
 		<div
 			class="flex items-center justify-between gap-2 text-sm"

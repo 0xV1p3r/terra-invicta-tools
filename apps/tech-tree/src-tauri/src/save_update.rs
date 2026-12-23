@@ -10,8 +10,10 @@ use ti_data::{Investment, ResearchState};
 use ti_save::Save;
 
 use crate::campaigns::{game_date, read_save, research_of};
+use crate::discovery;
 use crate::dto::{
-    Campaign, Completion, CompletionChange, Invested, PreviewKind, ProgressChange, ResearchItem, ResearchPreview, ResearchSnapshot, SaveCandidate, ScopeArgs,
+    Campaign, Completion, CompletionChange, DiscoveryChange, DiscoveryEvidence, Invested, PreviewKind, ProgressChange, ResearchItem, ResearchPreview,
+    ResearchSnapshot, SaveCandidate, ScopeArgs,
 };
 use crate::error::{CmdError, CmdResult};
 use crate::refs::{self, entity_ref};
@@ -103,6 +105,18 @@ fn preview(b: &Backend, lang: &str, current: &Campaign, candidate: Campaign, und
         (Some(old), Some(new)) if from.matches(&to) && old.game_date == new.game_date => PreviewKind::Unchanged,
         _ => PreviewKind::Update,
     };
+    let tellable = |state: &ResearchState, key: &str| discovery::tellable(&view, &spoilers, key, |id| state.is_open(&refs::key(&view, id)));
+    let discovery: Vec<DiscoveryChange> = diff
+        .discovery
+        .into_iter()
+        .filter(|c| tellable(&to, &c.key))
+        .map(|c| DiscoveryChange {
+            from: if tellable(&from, &c.key) { c.from.into() } else { DiscoveryEvidence::Unknown },
+            to: c.to.into(),
+            item: item(c.key),
+        })
+        .filter(|c| c.from != c.to)
+        .collect();
     let started = |link: Option<&crate::dto::SaveLink>| link.and_then(|l| l.campaign_started.clone());
     Ok(ResearchPreview {
         kind,
@@ -119,6 +133,8 @@ fn preview(b: &Backend, lang: &str, current: &Campaign, candidate: Campaign, und
         manual_known: imported.is_some(),
         newly_available: items(diff.newly_available),
         no_longer_available: items(diff.no_longer_available),
+        discovery,
+        adds_discovery: old.is_some() && !from.discovery.is_recorded() && to.discovery.is_recorded(),
         progress: diff
             .investment
             .into_iter()
@@ -166,6 +182,7 @@ fn research_state(campaign: &Campaign) -> ResearchState {
             })
             .collect(),
         available: save.map(|s| s.available.iter().cloned().collect()),
+        discovery: save.map(discovery::of_link).unwrap_or_default(),
         research_speed: ti_data::research_speed(save.map(|s| s.research_speed)),
     }
 }
@@ -249,6 +266,7 @@ mod tests {
                     vec![
                         json!({"dataName": "P", "researchCost": 10.0, "prereqs": ["A"]}),
                         json!({"dataName": "Q", "researchCost": 10.0, "repeatable": true}),
+                        json!({"dataName": "Alien", "researchCost": 10.0, "techCategory": "Xenology"}),
                     ],
                 ),
                 (model::FACTION, vec![json!({"dataName": "F"}), json!({"dataName": "F2"})]),
@@ -310,6 +328,8 @@ mod tests {
         techs: Vec<&'static str>,
         projects: Vec<&'static str>,
         available: Vec<&'static str>,
+        /// Pending and missed projects and whether the game shows them; `None`: not in the save.
+        discovery: Option<(Vec<&'static str>, Vec<&'static str>, bool)>,
         slot: Option<(&'static str, f64)>,
     }
 
@@ -323,6 +343,7 @@ mod tests {
             techs: vec!["A"],
             projects: vec![],
             available: vec!["P"],
+            discovery: None,
             slot: Some(("B", 30.5)),
         }
     }
@@ -348,19 +369,30 @@ mod tests {
                 .map(|(tech, points)| json!({"techTemplateName": tech, "accumulatedResearch": points}))
                 .collect();
             let (year, month, day) = self.date;
+            let mut faction = json!({
+                "templateName": self.faction,
+                "finishedProjectNames": self.projects,
+                "availableProjectNames": self.available,
+            });
+            let mut options = json!({});
+            if let Some((pending, missed, shown)) = &self.discovery {
+                let triggers = pending.iter().map(|p| json!({"projectTemplateName": p, "monthlyTriggerValue": 5.0}));
+                faction["activeProjectTriggers"] = triggers.collect();
+                faction["missedProjects"] = json!(missed);
+                options["showTriggeredProjects"] = json!(shown);
+            }
             json!({"gamestates": {
                 "TIPlayerState": state(json!({"isAI": false, "faction": {"value": 1}})),
-                "TIFactionState": state(json!({
-                    "templateName": self.faction,
-                    "finishedProjectNames": self.projects,
-                    "availableProjectNames": self.available,
-                })),
+                "TIFactionState": state(faction),
                 "TIGlobalResearchState": state(json!({"finishedTechsNames": self.techs, "techProgress": slots})),
                 "TITimeState": state(json!({
                     "currentDateTime": {"year": year, "month": month, "day": day},
                     "scenarioMetaTemplateName": self.scenario,
                 })),
-                "TIGlobalValuesState": state(json!({"realWorldCampaignStart": {"year": 2026, "month": 1, "day": self.started}})),
+                "TIGlobalValuesState": state(json!({
+                    "realWorldCampaignStart": {"year": 2026, "month": 1, "day": self.started},
+                    "scenarioCustomizations": options,
+                })),
             }})
         }
     }
@@ -430,6 +462,96 @@ mod tests {
 
         // game saves are only read
         assert_eq!([std::fs::read(&a).unwrap(), std::fs::read(&b).unwrap()], files);
+    }
+
+    /// [`first`] on `day` of February, with P not unlocked but in the lists given.
+    fn waiting(day: u32, pending: &[&'static str], missed: &[&'static str], shown: bool) -> TestSave {
+        TestSave {
+            date: (2030, 2, day),
+            available: vec![],
+            discovery: Some((pending.to_vec(), missed.to_vec(), shown)),
+            ..first()
+        }
+    }
+
+    fn discoveries(p: &ResearchPreview) -> Vec<(&str, DiscoveryEvidence, DiscoveryEvidence)> {
+        p.discovery.iter().map(|c| (c.item.key.as_str(), c.from, c.to)).collect()
+    }
+
+    #[test]
+    fn follows_a_project_until_it_is_available_and_back() {
+        use DiscoveryEvidence::{Missed, Pending, Unknown};
+        let w = World::new("discovery");
+        let evidence = |c: &Campaign| {
+            let result = crate::plan::CampaignPlan::open(&w.backend, "en", c).unwrap().result();
+            (result.discovery.get(P).copied(), result.next.iter().any(|n| n.key == P))
+        };
+        let mut c = w.import(&w.save("pending.gz", &waiting(3, &["P"], &[], true)));
+        c.goals = vec![P.into()];
+        let pending = w.store().save(c).unwrap();
+        assert_eq!(evidence(&pending), (Some(Pending), false));
+
+        let p = w.preview(&w.save("missed.gz", &waiting(4, &[], &["P"], true)), &pending);
+        assert_eq!((discoveries(&p), p.adds_discovery), (vec![(P, Pending, Missed)], false));
+        let missed = w.store().save(p.candidate).unwrap();
+        assert_eq!(evidence(&missed), (Some(Missed), false));
+
+        // a leftover entry does not hold an unlocked project back
+        let unlocked = TestSave {
+            available: vec!["P"],
+            ..waiting(5, &[], &["P"], true)
+        };
+        let p = w.preview(&w.save("unlocked.gz", &unlocked), &missed);
+        assert_eq!((keys(&p.newly_available), discoveries(&p)), (vec![P], vec![]));
+        w.store().save(p.candidate).unwrap();
+        let updated = w.store().list().unwrap().remove(0);
+        assert_eq!(evidence(&updated), (None, true));
+
+        let undo = preview_undo(&w.backend, "en", &updated).unwrap();
+        assert_eq!((keys(&undo.no_longer_available), discoveries(&undo)), (vec![P], vec![(P, Unknown, Missed)]));
+        let undone = w.store().save(undo.candidate).unwrap();
+        assert_eq!(undone.save, missed.save);
+        assert_eq!(evidence(&undone), (Some(Missed), false));
+    }
+
+    #[test]
+    fn previews_tell_no_more_than_the_game() {
+        use DiscoveryEvidence::{Pending, Unknown};
+        let w = World::new("discovery-hidden");
+        let c = w.import(&w.save("none.gz", &waiting(3, &[], &[], true)));
+        // alien research and names the game data lacks stay out
+        let p = w.preview(&w.save("all.gz", &waiting(4, &["Alien", "Modded", "P"], &[], true)), &c);
+        assert_eq!(discoveries(&p), [(P, Unknown, Pending)]);
+        // so does everything if the campaign does not show it, but it is kept
+        let p = w.preview(&w.save("hidden.gz", &waiting(4, &["P"], &[], false)), &c);
+        assert!(p.discovery.is_empty());
+        let link = p.candidate.save.as_ref().unwrap();
+        assert_eq!((link.pending.as_deref(), link.shows_discovery), (Some(&[P.to_string()][..]), Some(false)));
+    }
+
+    #[test]
+    fn evidence_missing_from_older_campaign_files_is_unknown_not_empty() {
+        let w = World::new("discovery-old-file");
+        let save = w.save("a.gz", &waiting(3, &["P"], &[], true));
+        let imported = w.import(&save);
+        let file = w.tmp.0.join(format!("campaigns/{}.json", imported.id));
+        let mut old: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        for field in ["pending", "missed", "showsDiscovery"] {
+            old["save"].as_object_mut().unwrap().remove(field).unwrap();
+        }
+        write(&file, &old);
+        let loaded = w.store().list().unwrap().remove(0);
+        let link = loaded.save.as_ref().unwrap();
+        assert_eq!((&link.pending, &link.missed, link.shows_discovery), (&None, &None, None));
+
+        // the same save again adds what was not recorded, without calling it a change
+        let p = w.preview(&save, &loaded);
+        assert_eq!((p.kind, p.adds_discovery, p.discovery.len()), (PreviewKind::Update, true, 0));
+        let updated = w.store().save(p.candidate).unwrap();
+        assert_eq!(w.preview(&save, &updated).kind, PreviewKind::Unchanged);
+        let undo = preview_undo(&w.backend, "en", &updated).unwrap();
+        assert!(!undo.adds_discovery && undo.discovery.is_empty());
+        assert_eq!(undo.candidate.save, loaded.save);
     }
 
     #[test]

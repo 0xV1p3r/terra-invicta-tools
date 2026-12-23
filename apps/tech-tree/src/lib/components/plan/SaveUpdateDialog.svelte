@@ -16,6 +16,7 @@
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { formatCostFull, readableKey } from '#lib/format.ts';
+	import { EVIDENCE_LABELS } from '#lib/plan-view.ts';
 	import { saveNotes } from '#lib/save-notes.ts';
 	import { saveUpdate } from '#lib/save-update.svelte.ts';
 	import { settings } from '#lib/settings.svelte.ts';
@@ -114,6 +115,17 @@
 {/snippet}
 {#snippet availableRows()}{@render itemRows(preview?.newlyAvailable ?? [])}{/snippet}
 {#snippet unavailableRows()}{@render itemRows(preview?.noLongerAvailable ?? [])}{/snippet}
+
+{#snippet discoveryRows()}
+	{#each preview?.discovery ?? [] as c (c.item.key)}
+		<li class="flex min-w-0 items-center justify-between gap-3">
+			{@render name(c.item)}
+			<span class="shrink-0 text-xs text-muted-foreground">
+				{c.from === 'unknown' ? '' : `${EVIDENCE_LABELS[c.from]} → `}{EVIDENCE_LABELS[c.to]}
+			</span>
+		</li>
+	{/each}
+{/snippet}
 
 {#snippet progressRows()}
 	{#each preview?.progress ?? [] as c (c.item.key)}
@@ -288,16 +300,22 @@
 							preview.noLongerAvailable.length,
 							unavailableRows
 						)}
+						{@render section('Projects not unlocked yet', preview.discovery.length, discoveryRows)}
 						{@render section('Research points put in', preview.progress.length, progressRows)}
 						{#if !current?.save && next}
 							<p class="py-1">
 								{plural(next.available.length, 'project')} available in the save.
 							</p>
 						{/if}
+						{#if preview.addsDiscovery && next?.showsDiscovery}
+							<p class="py-1">
+								The plan can now tell which projects await discovery or missed their roll.
+							</p>
+						{/if}
 						{#if speed.from !== speed.to}
 							<p class="py-1">Research speed {speed.from}× → {speed.to}×</p>
 						{/if}
-						{#if preview.kind === 'update' && !preview.completions.length && !preview.progress.length && !preview.newlyAvailable.length && !preview.noLongerAvailable.length}
+						{#if preview.kind === 'update' && !preview.completions.length && !preview.progress.length && !preview.newlyAvailable.length && !preview.noLongerAvailable.length && !preview.discovery.length}
 							<p class="py-1 text-muted-foreground">No research was completed or started since.</p>
 						{/if}
 					</div>

@@ -89,6 +89,7 @@ export type { Campaign } from './generated/Campaign';
 export type { Completion } from './generated/Completion';
 export type { PlanPick } from './generated/PlanPick';
 import type { PlanStatus } from './generated/PlanStatus';
+export type { DiscoveryEvidence } from './generated/DiscoveryEvidence';
 export type { PlanStatus } from './generated/PlanStatus';
 export type { PlanStep } from './generated/PlanStep';
 export type { PlanNext } from './generated/PlanNext';

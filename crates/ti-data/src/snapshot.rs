@@ -4,6 +4,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::discovery::{Discovery, Evidence};
+
 /// Points put into research that is not finished.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Investment {
@@ -21,6 +23,8 @@ pub struct ResearchState {
     /// Projects unlocked for the faction; `None` when not known (a manual campaign), which
     /// differs from a save that has none.
     pub available: Option<BTreeSet<String>>,
+    /// What is recorded about projects that are not unlocked.
+    pub discovery: Discovery,
     /// Campaign research speed.
     pub research_speed: f64,
 }
@@ -41,6 +45,14 @@ pub struct InvestmentDelta {
     pub to: Option<Investment>,
 }
 
+/// A project that is not unlocked and whose [`Evidence`] changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscoveryDelta {
+    pub key: String,
+    pub from: Evidence,
+    pub to: Evidence,
+}
+
 /// What changed from one [`ResearchState`] to another; every list is in key order.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ResearchDiff {
@@ -51,6 +63,9 @@ pub struct ResearchDiff {
     pub newly_available: Vec<String>,
     /// Projects no longer unlocked, other than by completing them; empty unless both states know.
     pub no_longer_available: Vec<String>,
+    /// Projects neither unlocked nor completed whose evidence changed; empty unless the game shows
+    /// it in both states. It may still hide some of them (`Discovery::evidence`).
+    pub discovery: Vec<DiscoveryDelta>,
     /// Research speed before and after, if it changed.
     pub research_speed: Option<(f64, f64)>,
 }
@@ -61,6 +76,32 @@ fn same(a: f64, b: f64) -> bool {
 }
 
 impl ResearchState {
+    /// The project was completed, or is unlocked.
+    pub fn is_open(&self, key: &str) -> bool {
+        self.completed.contains_key(key) || self.available.as_ref().is_some_and(|a| a.contains(key))
+    }
+
+    /// What the state says about why a project is not unlocked. Being unlocked or completed
+    /// outranks any leftover evidence.
+    pub fn evidence(&self, key: &str) -> Evidence {
+        if self.is_open(key) { Evidence::Unknown } else { self.discovery.evidence(key) }
+    }
+
+    fn discovery_changes(&self, to: &Self) -> Vec<DiscoveryDelta> {
+        if !(self.discovery.comparable() && to.discovery.comparable()) {
+            return Vec::new();
+        }
+        union(self.discovery.keys(), to.discovery.keys())
+            .filter(|key| !to.is_open(key))
+            .map(|key| DiscoveryDelta {
+                key: key.clone(),
+                from: self.evidence(key),
+                to: to.evidence(key),
+            })
+            .filter(|c| c.from != c.to)
+            .collect()
+    }
+
     /// What changed from this state to `to`.
     pub fn diff(&self, to: &Self) -> ResearchDiff {
         let count = |state: &Self, key: &str| state.completed.get(key).copied().unwrap_or(0);
@@ -98,13 +139,15 @@ impl ResearchState {
             investment,
             newly_available,
             no_longer_available,
+            discovery: self.discovery_changes(to),
             research_speed: (!same(self.research_speed, to.research_speed)).then_some((self.research_speed, to.research_speed)),
         }
     }
 
-    /// The two states say the same, including whether the unlocked projects are known.
+    /// The two states say the same, including whether the unlocked projects and the evidence on the
+    /// others are known.
     pub fn matches(&self, other: &Self) -> bool {
-        self.available.is_some() == other.available.is_some() && self.diff(other) == ResearchDiff::default()
+        self.available.is_some() == other.available.is_some() && self.discovery == other.discovery && self.diff(other) == ResearchDiff::default()
     }
 }
 
@@ -121,7 +164,21 @@ mod tests {
             completed: completed.iter().map(|&(k, n)| (k.into(), n)).collect(),
             invested: invested.iter().map(|&(k, points, active)| (k.into(), Investment { points, active })).collect(),
             available: available.map(|a| a.iter().map(|k| k.to_string()).collect()),
+            discovery: Discovery::default(),
             research_speed: 1.0,
+        }
+    }
+
+    /// A state that knows its projects, with evidence the game shows.
+    fn projects(available: &[&str], pending: &[&str], missed: &[&str]) -> ResearchState {
+        let set = |keys: &[&str]| Some(keys.iter().map(|k| k.to_string()).collect());
+        ResearchState {
+            discovery: Discovery {
+                pending: set(pending),
+                missed: set(missed),
+                shown: Some(true),
+            },
+            ..state(&[], &[], Some(available))
         }
     }
 
@@ -155,6 +212,71 @@ mod tests {
         assert_eq!(manual.diff(&save), ResearchDiff::default());
         assert!(!manual.matches(&save));
         assert!(manual.matches(&manual.clone()));
+    }
+
+    #[test]
+    fn follows_a_project_from_pending_to_missed_to_available() {
+        let (pending, missed) = (projects(&[], &["P"], &[]), projects(&[], &[], &["P"]));
+        let change = |from: Evidence, to: Evidence| vec![DiscoveryDelta { key: "P".into(), from, to }];
+        assert_eq!(pending.diff(&missed).discovery, change(Evidence::Pending, Evidence::Missed));
+        // rolled again, then unlocked: that is told by the unlocked projects alone
+        assert_eq!(missed.diff(&pending).discovery, change(Evidence::Missed, Evidence::Pending));
+        let unlocked = projects(&["P"], &[], &[]);
+        let d = missed.diff(&unlocked);
+        assert_eq!((d.newly_available, d.discovery), (vec!["P".to_string()], vec![]));
+        // and back, undoing it
+        let d = unlocked.diff(&missed);
+        assert_eq!(
+            (d.no_longer_available, d.discovery),
+            (vec!["P".to_string()], change(Evidence::Unknown, Evidence::Missed))
+        );
+        // no longer in either list: nothing is known
+        assert_eq!(pending.diff(&projects(&[], &[], &[])).discovery, change(Evidence::Pending, Evidence::Unknown));
+    }
+
+    #[test]
+    fn unlocked_or_completed_outranks_leftover_evidence() {
+        let s = projects(&["P"], &["P", "Q"], &["P", "Q", "R"]);
+        assert_eq!(
+            ["P", "Q", "R", "S"].map(|k| s.evidence(k)),
+            [Evidence::Unknown, Evidence::Pending, Evidence::Missed, Evidence::Unknown]
+        );
+        let done = ResearchState {
+            completed: BTreeMap::from([("R".to_string(), 1)]),
+            ..s.clone()
+        };
+        assert_eq!(done.evidence("R"), Evidence::Unknown);
+        assert!(s.diff(&done).discovery.is_empty());
+    }
+
+    #[test]
+    fn a_repeatable_project_is_completed_available_and_under_way_at_once() {
+        let a = projects(&["R"], &[], &[]);
+        let b = ResearchState {
+            completed: BTreeMap::from([("R".to_string(), 1)]),
+            invested: BTreeMap::from([("R".to_string(), Investment { points: 5.0, active: true })]),
+            ..a.clone()
+        };
+        let d = a.diff(&b);
+        assert_eq!((d.completions.len(), d.investment.len()), (1, 1));
+        assert!(d.newly_available.is_empty() && d.no_longer_available.is_empty() && d.discovery.is_empty());
+    }
+
+    #[test]
+    fn evidence_first_recorded_is_a_difference_but_no_change_to_list() {
+        let old = state(&[], &[], Some(&[]));
+        let new = projects(&[], &["P"], &[]);
+        assert!(old.diff(&new).discovery.is_empty());
+        assert!(!old.matches(&new));
+        // known to be empty is not unknown either
+        assert!(!old.matches(&projects(&[], &[], &[])));
+        // the game does not show it
+        let mut hidden = [projects(&[], &["P"], &[]), projects(&[], &[], &["P"])];
+        for s in &mut hidden {
+            s.discovery.shown = Some(false);
+        }
+        assert!(hidden[0].diff(&hidden[1]).discovery.is_empty());
+        assert!(!hidden[0].matches(&hidden[1]));
     }
 
     #[test]

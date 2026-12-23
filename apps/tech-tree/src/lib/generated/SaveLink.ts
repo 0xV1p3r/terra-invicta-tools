@@ -40,6 +40,20 @@ progress: Array<SaveProgress>,
  */
 available: Array<EntityKey>, 
 /**
+ * Projects waiting to unlock (`None`: not recorded, by the save or the app version that
+ * imported it). For the backend, which decides what may be told of it
+ * (`PlanResult::discovery`): the game may hide it from the player.
+ */
+pending?: Array<EntityKey> | null, 
+/**
+ * Projects whose last unlock roll failed. See `pending`.
+ */
+missed?: Array<EntityKey> | null, 
+/**
+ * The campaign option to show pending and missed projects in the game (`None`: not known).
+ */
+showsDiscovery?: boolean | null, 
+/**
  * The completions as imported, to tell later manual edits (`None`: imported by an app
  * version that did not record them).
  */

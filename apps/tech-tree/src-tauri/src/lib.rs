@@ -19,6 +19,7 @@
 mod assets;
 mod campaigns;
 mod commands;
+mod discovery;
 mod dto;
 mod effects;
 mod error;

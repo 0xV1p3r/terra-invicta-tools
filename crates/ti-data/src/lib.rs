@@ -11,6 +11,7 @@
 //! ```
 
 pub mod dataset;
+pub mod discovery;
 pub mod effect_text;
 pub mod effects;
 pub mod equipment;
@@ -33,6 +34,7 @@ pub mod view;
 pub mod test_support;
 
 pub use dataset::{DataRoot, Dataset, Entity, EntityId, Layer, LayerIdx, Reference, Variant, entity_key};
+pub use discovery::{Discovery, Evidence};
 pub use effect_text::{EffectContext, EffectSegment};
 pub use equipment::{EquipmentCategory, EquipmentFilter, EquipmentRow, EquipmentTable, EquipmentUnlock};
 pub use error::{Error, Result};
@@ -41,6 +43,6 @@ pub use plan::{Choice, Picks, Plan, Planner, Progress, Status};
 pub use save::{SavePoints, SaveResearch, research_speed};
 pub use scenario::{Scenario, ScenarioIdx, ScenarioSet};
 pub use search::{Hit, MatchField, SearchIndex};
-pub use snapshot::{Investment, ResearchDiff, ResearchState};
+pub use snapshot::{DiscoveryDelta, Investment, ResearchDiff, ResearchState};
 pub use text::{Locale, Texts};
 pub use view::{Annotations, Scope, Unlock, UnlockKind, View};

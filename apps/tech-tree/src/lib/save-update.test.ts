@@ -51,6 +51,8 @@ const previewOf = (path: string, c: Campaign): ResearchPreview => ({
 	manualKnown: true,
 	newlyAvailable: [],
 	noLongerAvailable: [],
+	discovery: [],
+	addsDiscovery: false,
 	progress: [],
 	older: false,
 	otherPlaythrough: false

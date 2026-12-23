@@ -7,6 +7,7 @@
 // what a plan depends on (`planInputKey`).
 import type {
 	Campaign,
+	DiscoveryEvidence,
 	EntityKey,
 	EntityKind,
 	EntityRef,
@@ -34,9 +35,23 @@ export function planInputKey(c: Campaign | null, lang: string, revision: number)
 const STATUS_LABELS: Record<PlanStatus, string> = {
 	done: 'Researched',
 	available: 'Prerequisites met',
-	notUnlocked: 'Prerequisites met, but the save has not unlocked it yet',
+	notUnlocked: 'Unlock unknown',
 	locked: 'Needs other research first',
 	unobtainable: "Can't be researched in this scenario and faction"
+};
+
+/** How the evidence on a project the save has not unlocked reads, in short. */
+export const EVIDENCE_LABELS: Record<DiscoveryEvidence, string> = {
+	pending: 'Awaiting discovery',
+	missed: 'Previous roll missed',
+	unknown: STATUS_LABELS.notUnlocked
+};
+
+/** What that evidence means. None of it is a date, a promise or an exclusion. */
+const EVIDENCE_HINTS: Record<DiscoveryEvidence, string> = {
+	pending: 'Prerequisites met. The game unlocks it by chance, at no set date.',
+	missed: 'Prerequisites met, but the last unlock roll failed. The game can roll again.',
+	unknown: "Prerequisites met, but the save has not unlocked it, and the reason isn't known."
 };
 
 /** What the planner controls (tree menu, detail panel) offer for one tech or project. */
@@ -211,9 +226,30 @@ export class PlanView {
 		return this.counts.get(key) ?? 0;
 	}
 
-	/** How a status reads ("Researched", "Prerequisites met", …), the same everywhere. */
-	label(status: PlanStatus): string {
-		return STATUS_LABELS[status];
+	/**
+	 * Why the save has not unlocked a project whose prerequisites are met, as far as it may be
+	 * told (`unknown` otherwise). Null for research of any other status.
+	 */
+	evidence(key: EntityKey): DiscoveryEvidence | null {
+		if (this.status(key) !== 'notUnlocked') return null;
+		return this.plan?.discovery[key] ?? 'unknown';
+	}
+
+	/**
+	 * How the status of research reads ("Researched", "Awaiting discovery", …), the same
+	 * everywhere. Undefined where `status` is.
+	 */
+	label(key: EntityKey): string | undefined {
+		const evidence = this.evidence(key);
+		if (evidence) return EVIDENCE_LABELS[evidence];
+		const status = this.status(key);
+		return status && STATUS_LABELS[status];
+	}
+
+	/** What a project that is not unlocked waits for, in a sentence. Null for other research. */
+	hint(key: EntityKey): string | null {
+		const evidence = this.evidence(key);
+		return evidence && EVIDENCE_HINTS[evidence];
 	}
 
 	/** Reference of research the plan mentions (steps, choices, unreachable goals). */
@@ -237,8 +273,9 @@ export class PlanView {
 		const out: string[] = [];
 		const status = this.status(key);
 		const count = this.completions(key);
-		if (status === 'done') out.push(count > 1 ? `Researched ×${count}` : this.label('done'));
-		else if (status === 'available' || status === 'notUnlocked') out.push(this.label(status));
+		const label = this.label(key);
+		if (status === 'done' && count > 1) out.push(`Researched ×${count}`);
+		else if (label && status !== 'locked' && status !== 'unobtainable') out.push(label);
 		const step = this.stepNumber(key);
 		if (step !== undefined) out.push(`Plan step ${step}`);
 		if (this.isGoal(key)) out.push('Goal');

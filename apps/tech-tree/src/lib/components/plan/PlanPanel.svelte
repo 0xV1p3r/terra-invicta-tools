@@ -14,7 +14,7 @@
 	import Wrench from '@lucide/svelte/icons/wrench';
 	import X from '@lucide/svelte/icons/x';
 	import type { Component } from 'svelte';
-	import type { EntityKey, PlanChoice, PlanStatus, PlanStep } from '#lib/api.ts';
+	import type { EntityKey, PlanChoice, PlanStep } from '#lib/api.ts';
 	import { campaign } from '#lib/campaign.svelte.ts';
 	import EntityIcon from '#lib/components/detail/EntityIcon.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
@@ -63,6 +63,13 @@
 		return `Unblocks ${unblocks} ${unblocks === 1 ? 'step' : 'steps'}, first ${nameOf(dependent)}${goal}`;
 	}
 
+	/** Details of a step in the full order: why it can't be started yet, and points put in. */
+	function stepDetail(step: PlanStep) {
+		const progress = step.progress && `${spent(step)} · ${formatCostFull(step.cost)} left`;
+		const waiting = view.evidence(step.entity.key) && view.label(step.entity.key);
+		return [waiting, progress].filter(Boolean).join(' · ') || undefined;
+	}
+
 	/** Techs are paid for by every faction, so their points aren't all the player's. */
 	const spent = (step: PlanStep) =>
 		`${formatCostFull(step.progress)} spent${step.entity.kind === 'tech' ? ' by all factions' : ''}`;
@@ -108,10 +115,11 @@
 	</Button>
 {/snippet}
 
-{#snippet statusIcon(status: PlanStatus | undefined)}
+{#snippet statusIcon(key: EntityKey)}
+	{@const status = view.status(key)}
 	{#if status}
 		{@const Icon = STATUS_ICONS[status]}
-		{@const label = view.label(status)}
+		{@const label = [view.label(key), view.hint(key)].filter(Boolean).join('. ')}
 		<span title={label} class="grid size-4 shrink-0 place-items-center text-muted-foreground">
 			<Icon class="size-3.5 {status === 'available' ? 'fill-current text-foreground' : ''}" />
 			<span class="sr-only">{label}</span>
@@ -122,17 +130,17 @@
 {/snippet}
 
 <!-- Every list row (goals, research next, steps) starts the same way: step number, status icon. -->
-{#snippet rowStart(number: number | undefined, status: PlanStatus | undefined)}
+{#snippet rowStart(number: number | undefined, key: EntityKey)}
 	<span class="w-7 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
 		{number ?? ''}
 	</span>
-	{@render statusIcon(status)}
+	{@render statusIcon(key)}
 {/snippet}
 
 {#snippet stepRow(step: PlanStep, actionable: boolean, detail?: string)}
 	{@const key = step.entity.key}
 	<li class="flex min-w-0 items-center gap-1">
-		{@render rowStart(view.stepNumber(key), view.status(key))}
+		{@render rowStart(view.stepNumber(key), key)}
 		<span class="grid min-w-0 flex-1 justify-items-start">
 			{@render entityName(key)}
 			{#if detail}
@@ -321,7 +329,7 @@
 						{#each goals as key, i (key)}
 							{@const status = view.status(key)}
 							<li class="flex min-w-0 items-center gap-1">
-								{@render rowStart(i + 1, status)}
+								{@render rowStart(i + 1, key)}
 								<span class="flex min-w-0 flex-1 {status === 'done' ? 'opacity-60' : ''}">
 									{@render entityName(key)}
 								</span>
@@ -380,14 +388,17 @@
 					{@render section('Waiting for discovery')}
 					{#if blocker}
 						<div class="flex min-w-0 items-center gap-1">
-							{@render statusIcon('notUnlocked')}
+							{@render statusIcon(blocker.key)}
 							{@render entityName(blocker.key)}
+							<span class="ml-auto shrink-0 text-xs text-muted-foreground">
+								{view.label(blocker.key)}
+							</span>
 						</div>
 					{/if}
 					<p class="mt-1 text-muted-foreground">
-						No step is ready: {blocker
-							? 'its prerequisites are met, but the save has not unlocked it.'
-							: 'the save has not unlocked the project that comes next.'} Update from a newer save once
+						No step is ready. {blocker
+							? view.hint(blocker.key)
+							: 'The save has not unlocked the project that comes next.'} Update from a newer save once
 						the game offers it.
 					</p>
 				{:else if view.state === 'complete'}
@@ -471,11 +482,7 @@
 						</summary>
 						<ol class="mt-2 grid gap-0.5">
 							{#each plan.steps as step (step.entity.key)}
-								{@render stepRow(
-									step,
-									false,
-									step.progress ? `${spent(step)} · ${formatCostFull(step.cost)} left` : undefined
-								)}
+								{@render stepRow(step, false, stepDetail(step))}
 							{/each}
 						</ol>
 					</details>
