@@ -393,8 +393,9 @@
 					{#if blocker}
 						<div class="flex min-w-0 items-center gap-1">
 							{@render statusIcon(blocker.key)}
-							{@render entityName(blocker.key)}
-							<span class="ml-auto shrink-0 text-xs text-muted-foreground">
+							<!-- The name wraps in what its status leaves. -->
+							<span class="flex min-w-0 flex-1">{@render entityName(blocker.key)}</span>
+							<span class="shrink-0 text-xs text-muted-foreground">
 								{view.label(blocker.key)}
 							</span>
 						</div>
