@@ -448,9 +448,11 @@
 								<span class="flex min-w-0">{@render entityName(choice.node.key)}</span>
 								<Select.Root
 									type="single"
-									value={choice.picked ? choice.chosen : AUTO}
-									onValueChange={(v) =>
-										campaign.pick(choice.node.key, choice.group, v === AUTO ? null : v)}
+									bind:value={
+										// Always the plan's: a pick that fails to save can be made again.
+										() => (choice.picked ? choice.chosen : AUTO),
+										(v) => void campaign.pick(choice.node.key, choice.group, v === AUTO ? null : v)
+									}
 								>
 									<Select.Trigger
 										size="sm"
