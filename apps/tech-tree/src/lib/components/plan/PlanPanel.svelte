@@ -17,6 +17,7 @@
 	import type { EntityKey, PlanChoice, PlanStep } from '#lib/api.ts';
 	import { campaign } from '#lib/campaign.svelte.ts';
 	import EntityIcon from '#lib/components/detail/EntityIcon.svelte';
+	import SpoilerChip from '#lib/components/detail/SpoilerChip.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { ScrollArea } from '#lib/components/ui/scroll-area/index.js';
@@ -43,8 +44,9 @@
 	const active = $derived(campaign.active);
 	const goals = $derived(view.goals);
 
-	/** Finished goals only have a key. */
-	const nameOf = (key: EntityKey) => view.ref(key)?.name ?? readableKey(key);
+	/** Every name in the panel, tooltips included: spoilers stay unnamed while they are off. */
+	const nameOf = (key: EntityKey) => view.name(key, settings.wikiSpoilers);
+	const isHidden = (key: EntityKey) => view.isHidden(key, settings.wikiSpoilers);
 
 	let showAll = $state<Record<'tech' | 'project', boolean>>({ tech: false, project: false });
 
@@ -105,14 +107,16 @@
 
 {#snippet entityName(key: EntityKey)}
 	{@const ref = view.ref(key)}
-	<Button
-		variant="link"
-		class="h-auto max-w-full min-w-0 justify-start gap-1.5 px-1 py-0.5 text-left leading-snug font-medium whitespace-normal text-foreground hover:bg-accent"
-		onclick={() => navigate(key)}
-	>
-		{#if ref}<EntityIcon entity={ref} size={16} />{/if}
-		<span class="wrap-anywhere">{nameOf(key)}</span>
-	</Button>
+	{#if isHidden(key)}
+		<SpoilerChip />
+	{:else}<Button
+			variant="link"
+			class="h-auto max-w-full min-w-0 justify-start gap-1.5 px-1 py-0.5 text-left leading-snug font-medium whitespace-normal text-foreground hover:bg-accent"
+			onclick={() => navigate(key)}
+		>
+			{#if ref}<EntityIcon entity={ref} size={16} />{/if}
+			<span class="wrap-anywhere">{nameOf(key)}</span>
+		</Button>{/if}
 {/snippet}
 
 {#snippet statusIcon(key: EntityKey)}
@@ -186,7 +190,7 @@
 				{@const change = planChange(option)}
 				<tr class={chosen ? 'text-foreground' : ''}>
 					<th class="w-full py-0.5 text-left font-normal wrap-anywhere" scope="row">
-						{option.entity.name}
+						{nameOf(option.entity.key)}
 					</th>
 					<td
 						class="pl-2 text-right whitespace-nowrap"
@@ -214,8 +218,8 @@
 		</p>
 	{:else if cheaper}
 		<p class="text-xs text-muted-foreground">
-			{cheaper.entity.name} would make the whole plan cheaper. Auto can't see what later goals and choices
-			share.
+			{nameOf(cheaper.entity.key)} would make the whole plan cheaper. Auto can't see what later goals
+			and choices share.
 		</p>
 	{/if}
 {/snippet}
@@ -285,7 +289,7 @@
 						<Alert.Description class="text-warning/90">
 							Not researchable as {app.meta?.factions.find((f) => f.name === active.faction)
 								?.label ?? active.faction} in this scenario: {plan.unreachable
-								.map((r) => r.name)
+								.map((r) => nameOf(r.key))
 								.join(', ')}.
 						</Alert.Description>
 					</Alert.Root>
@@ -451,7 +455,7 @@
 									<Select.Trigger
 										size="sm"
 										class="w-full"
-										aria-label="Requirement of {choice.node.name}: {choiceLabel(choice)}"
+										aria-label="Requirement of {nameOf(choice.node.key)}: {choiceLabel(choice)}"
 									>
 										<span class="truncate">{choiceLabel(choice)}</span>
 									</Select.Trigger>
@@ -461,8 +465,10 @@
 										</Select.Item>
 										<Select.Separator />
 										{#each choice.options as { entity } (entity.key)}
-											<Select.Item value={entity.key} label={entity.name}>
-												<EntityIcon {entity} size={16} />{entity.name}
+											<Select.Item value={entity.key} label={nameOf(entity.key)}>
+												{#if !isHidden(entity.key)}<EntityIcon {entity} size={16} />{/if}{nameOf(
+													entity.key
+												)}
 											</Select.Item>
 										{/each}
 									</Select.Content>

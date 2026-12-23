@@ -128,6 +128,15 @@ describe('PlanView', () => {
 		expect(view.kind('TIProjectTemplate:9')).toBe('project');
 	});
 
+	it('names spoilers only when they are shown', () => {
+		const spoiler = { ...ref('TIProjectTemplate:3', 'project'), spoiler: true };
+		const v = new PlanView({ ...plan, unreachable: [spoiler] }, campaign);
+		expect(v.isHidden(spoiler.key, false)).toBe(true);
+		expect(v.name(spoiler.key, false)).toBe('Hidden research');
+		expect(v.name(spoiler.key, true)).toBe('Name of TIProjectTemplate:3');
+		expect(v.name('t:2', false)).toBe('Name of t:2');
+	});
+
 	it('works out what is left for a goal, with earlier goals', () => {
 		expect(view.goalRemaining('t:4')).toEqual({ cost: 60, withEarlier: false });
 		expect(view.goalRemaining('t:5')).toEqual({ cost: 100, withEarlier: true });

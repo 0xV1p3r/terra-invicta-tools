@@ -5,6 +5,7 @@
 // as `campaign.view`, and every planner view (tree marks, hover card, plan panel, detail
 // panel, plan menu) reads it, so they word and number things the same way. Also the key of
 // what a plan depends on (`planInputKey`).
+import { readableKey } from '#lib/format.ts';
 import type {
 	Campaign,
 	DiscoveryEvidence,
@@ -255,6 +256,17 @@ export class PlanView {
 	/** Reference of research the plan mentions (steps, choices, unreachable goals). */
 	ref(key: EntityKey): EntityRef | undefined {
 		return this.refs.get(key);
+	}
+
+	/** It is a spoiler and spoilers are off (`spoilers`): neither its name nor its key may show. */
+	isHidden(key: EntityKey, spoilers: boolean): boolean {
+		return !spoilers && !!this.refs.get(key)?.spoiler;
+	}
+
+	/** Its name, for text and tooltips. Researched goals only have a key. */
+	name(key: EntityKey, spoilers: boolean): string {
+		if (this.isHidden(key, spoilers)) return 'Hidden research';
+		return this.refs.get(key)?.name ?? readableKey(key);
 	}
 
 	/**
