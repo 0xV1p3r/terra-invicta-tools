@@ -38,7 +38,7 @@ Earlier notes and the typed tables disagreed on these points. Each was checked a
 | `requiredProjectName` names a project, never a tech | Accepted, R | game-semantics §6. Every value resolves to a project, and no name exists as both. |
 | An item without a project is buildable from the start | Accepted, R, with exceptions | See [Coverage](#coverage). |
 | `Calc` cooling depends on exhaust velocity (this document) | **Rejected** | It depends on propellant flow (R): open from 3 kg/s per thruster. |
-| A missing `salvo_shots` means one shot, and the cooldown runs between salvos | Accepted, R | The tables cite `TIShipWeaponTemplate.averageCooldown_s`. In the data, `salvo_shots` and `intraSalvoCooldown_s` always occur together. |
+| A missing `salvo_shots` means one shot, and the cooldown runs between salvos | Accepted: V that the cooldown can't start at the first shot, R for the rest | For 37 weapons, `intraSalvoCooldown_s × (shots − 1)` is longer than `cooldown_s`, so the next salvo would be due before the last one ends. A tooltip also says "Inter-salvo Cooldown". The tables cite `TIShipWeaponTemplate.averageCooldown_s` for the exact formula. `salvo_shots` and `intraSalvoCooldown_s` always occur together, and no record lists a salvo of 1. |
 
 ## Unlock relationships (3.2)
 
