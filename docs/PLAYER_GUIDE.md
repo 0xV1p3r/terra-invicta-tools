@@ -9,6 +9,7 @@ How to plan research with Terra Invicta Tools, and what the numbers can and can'
 - [How Auto picks a route](#how-auto-picks-a-route)
 - [Projects the game has not unlocked](#projects-the-game-has-not-unlocked)
 - [Add goals from the wiki](#add-goals-from-the-wiki)
+- [Compare equipment](#compare-equipment)
 - [Privacy and files](#privacy-and-files)
 
 ## Campaigns and browsing
@@ -103,6 +104,43 @@ Open a tech or project in the wiki. **Research plan** names the active campaign 
 **New campaign… is the exception to cancelling.** The campaign is saved and becomes active as soon as you create it. If you then cancel adding the goal, the new campaign stays active, without the goal. Switch back or delete it in the campaign menu.
 
 A goal for repeatable research covers its first completion only. Research that can't be reached in the campaign can't be added.
+
+## Compare equipment
+
+> The Equipment page is still in development and not in a release yet. Labels and details may change.
+
+The page has a table for each kind of ship part and weapon, and for hab modules. Pin two to four items of one kind to see them side by side.
+
+### With or without a campaign
+
+| | Shows |
+| --- | --- |
+| Without a campaign | Stats and the project that unlocks each item, for the scenario and faction you select |
+| In a campaign | The same for the campaign's scenario and faction, plus where the research stands and what it would add to the plan |
+
+**Additional RP** is what the current plan would grow by if you added that item as the last goal. Steps already in the plan are not counted again. Don't add up the figures of two items, because they can share research.
+
+**Plan…** previews the new steps, points and route choices. Goals and choices are saved together when you add them, not before. Choosing or creating a campaign in that dialog makes it active at once, even if you then cancel.
+
+Research is only part of what you need. The game decides when a project is offered, and building also takes resources and a suitable design or site. A drive may also need a power plant. The preview lists plants that fit.
+
+### Read the numbers
+
+Green marks the better value of a single stat. It doesn't mean the item is better for your ship. **Unknown** means the data is missing, **n/a** means the stat doesn't apply, and 0 is a known zero. Items without a value sort last.
+
+Most stats come straight from the game files. Some are worked out from the game's rules and need care:
+
+- **Missile damage** is a reference for comparing missiles, not the damage of a hit. It adds the warhead to the impact energy at full delta-v against a target at rest. Penetrator and fragmentation warheads count all of the impact energy, explosive ones a tenth, nuclear and antimatter ones none. Real impact speeds vary. These shares have not been rechecked against the game. The wiki lists the warhead damage alone.
+- **Gun, magnetic gun and plasma damage** is the energy at muzzle velocity against a target at rest.
+- **Laser and particle weapon damage** is the energy leaving the weapon. The effect at range also depends on the beam.
+- **Armor resistances** show the damage taken off. The game files list 0.75, which the app reads as 25%. This has not been checked against the game's armor tooltip.
+- **Points to halve X-ray or baryonic damage**: fewer is better.
+- **Required power** is 0 for chemical, pulse and nuclear salt water drives, which power themselves. For pulse drives the game files also list a demand, which the app ignores.
+- **Drive mass** of 0 means the drive adds no mass of its own. Its power plant still does.
+- **Drive stats** depend on the number of thrusters. Set the same number before you compare.
+- **Hab modules** show base values. Solar output and mass can depend on the site, and research bonuses of several modules may add up to less than their sum.
+
+If the game data doesn't say clearly what unlocks an item, it reads **Unlock unknown** and can't be planned from this page.
 
 ## Privacy and files
 
