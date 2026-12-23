@@ -47,7 +47,22 @@ class CampaignState {
 	/** `planInput` the plan was computed for. */
 	private planKey = $state<string | null>(null);
 	loading = $state(false);
-	error = $state<string | null>(null);
+	/** Why the last action (an edit, import, …) failed; kept until the next one or a dismissal. */
+	private actionError = $state<string | null>(null);
+	/** Why the plan could not be loaded; gone once it loads. */
+	private planError = $state<string | null>(null);
+
+	/**
+	 * What to tell the user went wrong. A failed write also refetches the plan (the campaign goes
+	 * back to what it was), so loading a plan must not clear the error of an action.
+	 */
+	get error(): string | null {
+		return this.actionError ?? this.planError;
+	}
+	set error(error: string | null) {
+		this.actionError = error;
+		this.planError = null;
+	}
 
 	/**
 	 * The active campaign's plan as the views show it (statuses, steps, goals, labels); empty
@@ -97,7 +112,7 @@ class CampaignState {
 			if (this.activeId && !this.active) this.activate(null);
 		} catch (e) {
 			this.list = [];
-			this.error = message(e);
+			this.actionError = message(e);
 		}
 	}
 
@@ -106,6 +121,7 @@ class CampaignState {
 		this.activeId = id;
 		this.plan = null;
 		this.planKey = null;
+		this.error = null;
 		try {
 			if (id) localStorage.setItem(ACTIVE_KEY, id);
 			else localStorage.removeItem(ACTIVE_KEY);
@@ -164,6 +180,7 @@ class CampaignState {
 	 * still has the `updated` of the campaign it was made from. Rejects if saving fails.
 	 */
 	async applyPreview(candidate: Campaign, data: number): Promise<boolean> {
+		this.actionError = null;
 		const saved = await this.edits.edit(candidate.id, (c) =>
 			c.updated === candidate.updated &&
 			this.activeId === candidate.id &&
@@ -246,6 +263,7 @@ class CampaignState {
 	 * Rejects when the campaign is gone or saving fails.
 	 */
 	async addGoals(id: string, keys: readonly EntityKey[]): Promise<GoalCheck> {
+		this.actionError = null;
 		let check: GoalCheck | null = null;
 		await this.edits.edit(id, async (c) => {
 			check = await this.check(c, keys);
@@ -334,11 +352,16 @@ class CampaignState {
 		return saved;
 	}
 
+	/**
+	 * Run an action; its error goes to `error`. Clears the error of an earlier one as it starts, not
+	 * as it succeeds: an edit queued behind a failing one must not hide that failure.
+	 */
 	private async call<T>(f: () => Promise<T>): Promise<T | null> {
+		this.actionError = null;
 		try {
 			return await f();
 		} catch (e) {
-			this.error = message(e);
+			this.actionError = message(e);
 			return null;
 		}
 	}
@@ -361,10 +384,10 @@ class CampaignState {
 			if (token === this.planToken) {
 				this.plan = plan;
 				this.planKey = key;
-				this.error = null;
+				this.planError = null;
 			}
 		} catch (e) {
-			if (token === this.planToken) this.error = message(e);
+			if (token === this.planToken) this.planError = message(e);
 		} finally {
 			if (token === this.planToken) this.loading = false;
 		}
