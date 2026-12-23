@@ -13,6 +13,7 @@
 pub mod dataset;
 pub mod effect_text;
 pub mod effects;
+pub mod equipment;
 pub mod error;
 pub mod graph;
 pub mod manifest;
@@ -33,6 +34,7 @@ pub mod test_support;
 
 pub use dataset::{DataRoot, Dataset, Entity, EntityId, Layer, LayerIdx, Reference, Variant, entity_key};
 pub use effect_text::{EffectContext, EffectSegment};
+pub use equipment::{EquipmentCategory, EquipmentFilter, EquipmentRow, EquipmentTable, EquipmentUnlock};
 pub use error::{Error, Result};
 pub use graph::{PrereqGroup, ResearchGraph, Subgraph, Traversal};
 pub use plan::{Choice, Picks, Plan, Planner, Progress, Status};
