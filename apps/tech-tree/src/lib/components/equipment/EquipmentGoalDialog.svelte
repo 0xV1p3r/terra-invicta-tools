@@ -179,18 +179,11 @@
 			</Dialog.Description>
 		</Dialog.Header>
 
-		<div class="-mx-4 grid max-h-[60vh] gap-4 overflow-y-auto px-4 py-0.5">
-			{#if goal.error}
-				<Alert.Root variant="destructive">
-					<TriangleAlert />
-					<Alert.Title>{preview ? 'Not saved' : 'No preview'}</Alert.Title>
-					<Alert.Description class="wrap-anywhere">
-						<p>{goal.error}</p>
-						<p>The campaign is unchanged.</p>
-					</Alert.Description>
-				</Alert.Root>
-			{/if}
-
+		<div
+			class="-mx-4 grid gap-4 overflow-y-auto px-4 py-0.5 {goal.error
+				? 'max-h-[40vh]'
+				: 'max-h-[60vh]'}"
+		>
 			{#if goal.added}
 				<p role="status">
 					The goals and choices were saved together. The distances on the page now count from the
@@ -406,6 +399,18 @@
 				</p>
 			{/if}
 		</div>
+
+		<!-- Outside the scrolling part, so that it shows wherever that is scrolled to. -->
+		{#if goal.error}
+			<Alert.Root variant="destructive">
+				<TriangleAlert />
+				<Alert.Title>{preview ? 'Not saved' : 'No preview'}</Alert.Title>
+				<Alert.Description class="wrap-anywhere">
+					<p>{goal.error}</p>
+					<p>The campaign is unchanged.</p>
+				</Alert.Description>
+			</Alert.Root>
+		{/if}
 
 		<Dialog.Footer>
 			{#if goal.added}
