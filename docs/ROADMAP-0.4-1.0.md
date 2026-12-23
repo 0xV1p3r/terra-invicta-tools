@@ -22,7 +22,7 @@ Proposed delivery plan for v0.4, v0.5, v0.6 and v1.0. It continues the [v0.2 and
 
 ## How to read this plan
 
-**Commitments** are the [rules for every release](#rules-for-every-release) and the release gates. They hold whatever else changes. **Recommendations** are everything else: order, storage layout, limits and defaults. Change them when the work shows a better way, and record why in the pull request.
+**Commitments** are the [rules for every release](#rules-for-every-release) and the release gates. They hold whatever else changes. **Recommendations** are everything else: order, storage layout, limits and defaults. Change them when the work shows a better way, and record why in the pull request. Numbers in the gates (limits, tolerances, sample counts, waiting periods) are proposals too. Settle each one before the check it decides, not after seeing the result.
 
 Items marked **Needs E*n*** depend on game behavior nobody has verified. Each entry in the [evidence register](#evidence-register) says what would settle it and what to ship if nothing does.
 
@@ -39,7 +39,7 @@ The save notes confirm that habs, ships and other domains have their own records
 
 ## Delivery order
 
-1. Release v0.2 and v0.3 first. The only released version is 0.1.0, and later work changes the same campaign files.
+1. Stop the tests from reading real saves ([package 1](#first-work-packages)), then release v0.2 and v0.3. The only released version is 0.1.0, and later work changes the same campaign files.
 2. Build the observation store in **4.1 → 4.2** before anything that displays history. It is the one part of v0.4 that is expensive to change later.
 3. Run evidence work ahead of the release that needs it. **E1** serves both v0.4 and v0.5. **E6** and **E7** take the longest and decide what v0.5 and v0.6 can claim.
 4. Ship each release without its unproven parts. Resource flow, travel times and thermal sizing can each slip without holding back the rest.
@@ -59,14 +59,15 @@ Each package ends at a point where the work can stop and still be useful.
 
 | # | Package | Contents | Stop when |
 | --- | --- | --- | --- |
-| 1 | Close v0.3 | Run the packaged desktop check from [2.6](ROADMAP.md#26-release-gate). Record results per platform. Release. | v0.3 is published, or a list of blocking defects exists |
-| 2 | Observation store | 4.1 with synthetic saves. No UI. | Two imports, a restart, an undo and an older import give the expected files and parents |
-| 3 | Save field inventory | E1: extend the audit script to list record types and field names, never values. The owner runs it. | Each v0.4 and v0.5 field is marked found, absent or ambiguous |
-| 4 | Read-only timeline | 4.2 and 4.3 | A player can see what each accepted import changed. This alone is a releasable v0.4 preview. |
-| 5 | Site table | 5.1 and 5.2 from existing formulas | Sites sort by expected output and agree with the wiki |
-| 6 | Reference ship designs | E7: agree on the capture sheet, record the first four designs | The mass of all four can be explained from the data, or the gap is written down |
+| 1 | Isolate tests from real saves | Three tests fall back to the game's save folder under the home folder: `reads_local_saves` and `matches_the_research_notes` in [ti-save](../crates/ti-save/src/lib.rs), and `import_local_save` in [campaigns.rs](../apps/tech-tree/src-tauri/src/campaigns.rs), which ignores `TI_SAVE_DIR`. Remove the fallback. Cover the same behavior with synthetic saves, and run the real-save tests only when `TI_SAVE_DIR` is set. | With `TI_SAVE_DIR` unset, `cargo test --workspace` passes and opens no save outside its temporary folders. An unreadable decoy save in the default folder of a temporary home proves it. |
+| 2 | Close v0.3 | Repeat the native checks from [2.6](ROADMAP.md#26-release-gate) on the release candidate ([results so far](#unfinished-verification)). Record results per platform. Release. | v0.3 is published, or a list of blocking defects exists |
+| 3 | Observation store | 4.1 with synthetic saves. No UI. | Two imports, a restart, an undo and an older import give the expected files and parents |
+| 4 | Save field inventory | E1: list record types and field names from the game's state classes, starting from the [save notes](research/save-files.md) | Each v0.4 and v0.5 field is marked found, absent or ambiguous |
+| 5 | Read-only timeline | 4.2 and 4.3 | A player can see what each accepted import changed. This alone is a releasable v0.4 preview. |
+| 6 | Site table | 5.1 and 5.2 from existing formulas | Sites sort by expected output and agree with the wiki |
+| 7 | Reference ship designs | E7: agree on the capture sheet, record the first four designs | The mass of all four can be explained from the data, or the gap is written down |
 
-Packages 2, 3 and 5 are independent. Decide the scope of 4.6 and 5.5 after package 3, and the scope of 6.4 after package 6.
+Package 1 comes first, because every later check runs the test suite. Packages 3, 4 and 6 are independent of each other. Decide the scope of 4.6 and 5.5 after package 4, and the scope of 6.4 after package 7.
 
 ## Rules for every release
 
@@ -123,13 +124,13 @@ A save holds more than the game shows. Every new view follows these rules:
 
 ## Evidence register
 
-An evidence task produces a research note, not product code. It names the build, the method and the records checked, and gives each claim a V, R or U mark. Tasks that read the owner's saves, the installed game or decompiled code need the owner to run them or approve that specific run. Copy no game text or code beyond short identifiers.
+An evidence task produces a research note, not product code. It names the build, the method and the records checked, and gives each claim a V, R or U mark. Start with the notes and inventory in `docs/research/`, the extracted data and the game code. Test the resulting shapes with synthetic saves. Use real saves only when their owner offers them for that task, and only for what is still open. Without them, the claim keeps its mark and the last column applies. Copy no game text or code beyond short identifiers.
 
 | ID | Question | What settles it | Blocks | If it stays open |
 | --- | --- | --- | --- | --- |
-| E1 | Which save records and fields hold resources, habs, sites, fleets, mining settings, milestones, and the player's saved designs? | Field inventory over every available save, using [inspect_saves.py](research/inspect_saves.py) extended to print names and types only. Old and current versions compared. | 4.6, 5.5 | Those views stay manual |
+| E1 | Which save records and fields hold resources, habs, sites, fleets, mining settings and the player's saved designs? What do the entries in `milestones` and `objectiveNames` mean? | The game's state classes, which the save format serializes. If real saves are offered, [inspect_saves.py](research/inspect_saves.py) extended to print names and types only. | 4.6, 5.5 | Those views stay manual |
 | E2 | Does the save store income and spending, or only stocks? How does the game compute the shown income? | Compare stored fields with the game's resource bar in three saves, at different dates | Income and spending in 4.6 | Show stocks and net change between saves |
-| E3 | What counts as a research contribution? Where do excess points go? Which projects are granted without research? | Game code for research progress and completion. Two saves around one completion. | Precision of 4.5 | Keep the wide label "observed progress" and exclude completions with no known points |
+| E3 | What counts as a research contribution? Where do excess points go? Which projects are granted without research? | Game code for research progress and completion. The [save notes](research/save-files.md#research-fields-to-extract) already list each faction's points in a public slot (`factionContributions`), which the app doesn't read yet. | Precision of 4.5 | Keep the wide label "observed progress" and exclude completions with no known points |
 | E4 | Which habs, fleets and sites does the game show the player, and at what detail? | Game code for intel checks, then five in-game cases, including a rival's hab the player can't see | Other factions in 5.5 | Show the player's own only |
 | E5 | How does the game store a survey result, and does the actual output replace the expected range? | One site before and after prospecting, compared with the site panel | Actual output in 5.5 | Show the expected range for every site |
 | E6 | How does the game compute transfers: delta-v, duration and windows, for ships and for module deliveries? | Game code, then at least 20 in-game transfers over five or more body pairs | 5.8 | Omit travel figures, see 5.8 |
@@ -156,16 +157,17 @@ An observation is the research state of one accepted import. It never changes af
 | Full game date and time, import time | `SaveLink` keeps only the day. Two saves can share one. |
 | Save file name, content hash, save version, playthrough start | Duplicates and compatibility, without a path |
 | Loaded build ID, scenario, faction, modded flag | Whether two observations can be compared |
-| `ResearchState` fields, slot numbers, own and other factions' completions | `SaveResearch` merges one-time projects finished by others into the completed list. Rates must tell them apart. |
+| `ResearchState` fields, slot numbers, and which completed projects the player's faction did not finish itself | `SaveResearch` merges one-time projects finished by others into the completed list, so the campaign file can't tell them apart. Record this at import, by comparing `finished_one_time_projects` with `finished_projects`. |
 
 **Recommended layout.** Keep the campaign file as it is and add a folder `campaigns/<id>/` with one file per observation. The campaign holds a reference to its current observation, the head. Goals, route choices and hand edits stay in the campaign file. This keeps frequent edits small. The campaign list only reads `*.json` files, so a version without history ignores the folder.
 
 - Write the observation first, then the campaign that refers to it. Delete in the opposite order. A crash between the two leaves an unreferenced file, never a broken campaign. Remove such leftovers only after the next successful import.
 - If an older app version dropped the reference, find the head again by save date and research state. Ask if that is ambiguous.
-- For an existing campaign, create the first observation from its save link, and one from `previous` if that has a link. Use the completions recorded at import. If they were not recorded, start with the next import and say so.
+- The save's global list of one-time projects doesn't say which faction finished them. Store "another faction", without a name, and don't read other factions' project lists to find out.
+- For an existing campaign, create the first observation from its save link, and one from `previous` if that has a link. Use the completions recorded at import. If they were not recorded, start with the next import and say so. Who finished a one-time project is "not recorded" in these observations. Never guess it.
 - Deleting a campaign deletes its folder. The confirmation says that history and notes go too.
 
-**Done when** import, restart, update, undo and delete leave exactly the expected files. A failed write at each step leaves the campaign loadable. A campaign file from the previous release loads unchanged.
+**Done when** import, restart, update, undo and delete leave exactly the expected files. A failed write at each step leaves the campaign loadable. A campaign file from the previous release loads unchanged. Synthetic saves cover a one-time project finished by the player, by another faction and by nobody, and an observation where this is not recorded.
 
 ### 4.2 Handle duplicates, branches, undo and retention
 
@@ -188,24 +190,24 @@ The parent is the best match, not proof that one save was played from the other.
 
 ### 4.3 Show the timeline
 
-**Start in** the [update dialog](../apps/tech-tree/src/lib/components/plan/SaveUpdateDialog.svelte), which already groups these changes, and `preview` in [save_update.rs](../apps/tech-tree/src-tauri/src/save_update.rs).
+**Depends on 4.2.** **Start in** the [update dialog](../apps/tech-tree/src/lib/components/plan/SaveUpdateDialog.svelte), which already groups these changes, and `preview` in [save_update.rs](../apps/tech-tree/src-tauri/src/save_update.rs).
 
 - List the current line by game date, newest first. Each entry shows completed research, newly available projects, slot changes and the import date. Put other branches behind a branch selector.
 - Let the player compare any two observations. Label a comparison across branches or playthroughs as a comparison, not as progress.
 - Extract the preview's visibility filtering into one shared function. The timeline and the preview must hide the same names.
 - A manual campaign has no saves to list. Say so, offer Link save, and still show notes.
-- Separate "Completed by you" from "Completed by another faction" where the observation records it.
-- Mark milestones of the player's own making: first goal reached, plan completed, category finished. Show the game's campaign milestones only after E1 finds them, and only those the spoiler rules allow.
+- For projects, separate "Completed by you" from "Completed by another faction" where the observation records it. Otherwise say "Completed". Techs are always "Completed", because all factions research them together.
+- Mark milestones of the player's own making: first goal reached, plan completed, category finished. Show the game's campaign milestones only after E1 confirms what the saved entries mean, and only those the spoiler rules allow.
 
-**Done when** the summaries of consecutive observations agree with the previews that created them, in all supported scenarios. Toggling spoilers changes old entries. A browser journey covers three imports, a branch and a comparison. 200 observations open in under a second on the reference machine from 10.3.
+**Done when** the summaries of consecutive observations agree with the previews that created them, in all supported scenarios. Toggling spoilers changes old entries. Tests cover all three completion labels. A browser journey covers three imports, a branch and a comparison. 200 observations open in under a second on the reference machine from 10.3.
 
 ### 4.4 Build the overview
 
-**Start in** [campaign state](../apps/tech-tree/src/lib/campaign.svelte.ts), [plan results](../apps/tech-tree/src-tauri/src/plan.rs) and [save reader](../crates/ti-save/src/lib.rs).
+**Depends on 4.1.** **Start in** [campaign state](../apps/tech-tree/src/lib/campaign.svelte.ts), [plan results](../apps/tech-tree/src-tauri/src/plan.rs) and [save reader](../crates/ti-save/src/lib.rs).
 
 - Head the page with campaign, scenario, faction, save date and age: "State on 2031-04-16, imported 3 days ago".
 - Show the three public tech slots and up to three project slots, with points, cost, percentage and what each unblocks in the plan. Carry the slot number through `SaveProgress`, which drops it today. List paused projects separately.
-- Read `researchWeights` so that a selected project with weight 0 reads "Not funded". Verify the slot order in a test save first.
+- Read `researchWeights` so that a selected project with weight 0 reads "Not funded". The save notes list the weights as `[0..5]`, matching slots 0 to 5. Confirm that order in the game code first.
 - Show newly available projects since the previous observation, linked to their details and to Add goal.
 - Show the first goals with steps and points left, and the reason if one is blocked.
 - In a manual campaign, show goals, progress and notes. Replace the slots with a short explanation and Link save.
@@ -216,7 +218,7 @@ The parent is the best match, not proof that one save was played from the other.
 
 **Depends on 4.2.** Precision **needs E3**. Put the calculation in `ti-data` as a pure function over observations and costs.
 
-1. **Progress in one slot.** If an item is active in both observations, its rate is the difference in points divided by the days between them. This needs no cost data.
+1. **Progress in one slot.** If an item is active in both observations and was not completed in between, its rate is the difference in points divided by the days between them. This needs no cost data.
 2. **Progress overall.** Add up points gained, using the cost of items completed in between. Keep global techs and faction projects apart. Global progress comes from all factions together.
 3. **Estimate.** Remaining points divided by the observed rate, for each track.
 
@@ -232,7 +234,7 @@ Use the last 12 game months by default. With three or more usable intervals, sho
 
 Draw trends with a small chart component that has a table alternative. Reuse it in 5.7.
 
-**Done when** hand-worked cases match exactly for a steady rate, a changing rate, a repeatable project, an excluded completion and a reset. No estimate appears in the refused cases. Changing goals or adding an observation updates it. A backtest on the owner's campaign, if approved, records how far past estimates were off. That result goes in the player guide.
+**Done when** hand-worked cases match exactly for a steady rate, a changing rate, a repeatable project, an excluded completion and a reset. No estimate appears in the refused cases. Changing goals or adding an observation updates it. A synthetic series with a known future shows how far the estimate is off when the pace changes. A backtest on a real campaign is optional, and its result would go in the player guide.
 
 ### 4.6 Resources, income and expenditure
 
@@ -247,11 +249,11 @@ Draw trends with a small chart component that has a table alternative. Reuse it 
 
 Read the fields in [ti-save](../crates/ti-save/src/lib.rs) as optional values: missing is unknown, not zero. Keep resources outside `ResearchState` so that existing comparisons don't change meaning. Net change hides purchases and trades between the two dates, so never split it into income and expenditure. Manual campaigns can enter stocks and monthly change, labelled "Entered", for use in 5.4.
 
-**Done when** the numbers match three saves to the game's displayed precision. Negative stocks, missing fields, old saves and non-finite values are covered. If E1 finds nothing usable, ship v0.4 with the manual entry only.
+**Done when** synthetic saves with the field shapes from E1 give the expected stocks, net change and "Lasts until". Negative stocks, missing fields, old saves and non-finite values are covered. Step C also needs the E2 comparison to match to the game's displayed precision. If E1 finds nothing usable, ship v0.4 with the manual entry only.
 
 ### 4.7 Notes and saved plans
 
-**Independent of history** once the folder from 4.1 exists. Two changes: notes first, then plans.
+**Start in** [campaigns.rs](../apps/tech-tree/src-tauri/src/campaigns.rs) and the [edit queue](../apps/tech-tree/src/lib/campaign-edits.ts). **Independent of history** once the folder from 4.1 exists. Two changes: notes first, then plans.
 
 - **Notes.** Plain text, attached to the campaign, an observation, or an entity key. Show them in the overview, timeline and details panel. Never render them as HTML. Save on blur and after a pause in typing, and keep the text on screen if saving fails.
 - **Saved plans.** A name with ordered goals and route choices. Save the current plan, duplicate, rename, compare and switch. Research progress is shared by all plans and never copied. Switching offers to save unsaved changes and goes through the edit queue as one edit.
@@ -270,9 +272,9 @@ Pins hold up to four items for a comparison and last for the session. A shortlis
 
 ### 4.9 Notice a newer save
 
-**Optional. Doesn't block v0.4.** When the window gains focus, check the linked file and the save folder. If a compatible save changed, show "Newer save available" with a link to the existing preview. Never apply it automatically. Wait until size and time are stable, because the game writes the file in place. Name the file, since autosaves rotate. A setting turns this off. Continuous watching stays out until this proves too little.
+**Optional. Doesn't block v0.4.** **Start in** `recent_saves` in [save_update.rs](../apps/tech-tree/src-tauri/src/save_update.rs), which lists and checks saves on request. When the window gains focus, check the linked file and the save folder. If a compatible save changed, show "Newer save available" with a link to the existing preview. Never apply it automatically. Wait until size and time are stable, because the game writes the file in place. Name the file, since autosaves rotate. A setting turns this off. Continuous watching stays out until this proves too little.
 
-**Done when** a half-written file, another campaign's autosave and a deleted folder produce no error message and no false notice.
+**Done when** a half-written file, another campaign's autosave and a deleted folder produce no error message and no false notice. A finished newer save gives exactly one notice, the setting turns it off, and the campaign file stays unchanged until the player applies the preview.
 
 ### 4.10 Release gate
 
@@ -354,19 +356,19 @@ The player enters a monthly need per resource. For each resource with a need, a 
 - Add filters for surveyed, free and own. "Free" means free as far as the player can know. Say so where other factions are hidden.
 - One unreadable record skips that record with a visible count. It doesn't fail the import of research.
 
-**Done when** the counts and positions in three approved saves match the game's own lists. Automated tests use synthetic records only, including a rival's hidden hab that must not appear in any response. Research import gives identical results to before, and import time and memory stay within the limits of 10.3.
+**Done when** synthetic saves with the shapes from E1 give the expected counts and positions, and a rival's hidden hab appears in no response. If the layer was never compared with the game's own lists, the guide says so. Research import gives identical results to before, and import time and memory stay within the limits of 10.3.
 
 ### 5.6 Shortlist sites
 
-**Depends on 4.8 and 5.2.** Add sites to the shortlist with a note and the planned modules. After an update from a save, show if a site was surveyed or occupied since, within the visibility rules. Keep the shortlist per campaign.
+**Depends on 4.8 and 5.2.** The planned modules come from 5.3, the changes after an update from 5.5. Add sites to the shortlist with a note and the planned modules. After an update from a save, show if a site was surveyed or occupied since, within the visibility rules. Without 5.5, show no survey or occupation status. Keep the shortlist per campaign.
 
-**Done when** the main journey works end to end, and an entry survives a restart, a change of scenario and a site missing from a newer build.
+**Done when** the main journey works end to end, and an entry survives a restart, a change of scenario and a site missing from a newer build. With 5.5, a synthetic update marks a surveyed site and never reveals a hidden owner.
 
 ### 5.7 Scatter plots
 
 **Independent.** Can ship in any release once 4.5 has a chart component. This closes the item deferred in [3.5](ROADMAP.md#35-expand-after-validating-the-drive-workflow).
 
-Plot two numeric columns of an equipment category or of the site list. Suggested first pairs: exhaust velocity and thrust for drives, expected water and metals for sites. Offer a logarithmic axis, because drives span many orders of magnitude. Leave out items with a missing value and state how many. Points follow the table's filters, can be pinned, and are reachable by keyboard. Don't draw a "best" line across columns with a neutral direction.
+**Start in** [equipment-view.ts](../apps/tech-tree/src/lib/equipment-view.ts), which already sorts and filters the rows. Plot two numeric columns of an equipment category or of the site list. Suggested first pairs: exhaust velocity and thrust for drives, expected water and metals for sites. Offer a logarithmic axis, because drives span many orders of magnitude. Leave out items with a missing value and state how many. Points follow the table's filters, can be pinned, and are reachable by keyboard. Don't draw a "best" line across columns with a neutral direction.
 
 **Done when** the points equal the filtered rows, zeros on a logarithmic axis are listed rather than dropped silently, and the table conveys everything the plot does.
 
@@ -410,6 +412,8 @@ Add them one at a time, each with evidence marks in the [equipment notes](resear
 
 ### 6.2 Store designs
 
+**Start in** [campaigns.rs](../apps/tech-tree/src-tauri/src/campaigns.rs). The part keys for hulls, heat sinks and utility modules depend on 6.1.
+
 Define a design as stable keys and counts: hull, drive and thruster count, plant, radiator, tanks, batteries, heat sinks, armor per face, and a part per slot. Add name, notes, scenario, faction, optional campaign, build ID and schema version. Keep designs in their own folder, one file each, using the same storage code as campaigns.
 
 Store inputs only. Results are recalculated. Missing parts after a game update stay in their slot, marked, and make the affected totals unknown.
@@ -418,7 +422,7 @@ Store inputs only. Results are recalculated. Missing parts after a game update s
 
 ### 6.3 Check whether a design is allowed
 
-**Depends on 6.1 and 6.2.** Return a list of findings, each tied to a slot and a rule:
+**Depends on 6.1 and 6.2.** Mount and slot rules come from the game code. E7 checks them. Return a list of findings, each tied to a slot and a rule:
 
 | Finding | Meaning |
 | --- | --- |
@@ -427,13 +431,13 @@ Store inputs only. Results are recalculated. Missing parts after a game update s
 | Not available | Fits, but this campaign hasn't unlocked it. Offers its research. |
 | Can't check | The rule or a value isn't verified |
 
-Reuse `power_plant_class_fits` and `drive_power_plants`. Research completion doesn't prove that a shipyard, resources or a high enough construction tier exist. List those separately.
+Reuse `power_plant_class_fits` and `drive_power_plants` in [equipment/mod.rs](../crates/ti-data/src/equipment/mod.rs). Research completion doesn't prove that a shipyard, resources or a high enough construction tier exist. List those separately.
 
 **Done when** each rule has an allowed and a rejected case, and all E7 reference designs are allowed. A design with "can't check" never reads "valid".
 
 ### 6.4 Calculate mass, delta-v and acceleration
 
-**Needs E7.** Put the calculation in a new `ti-data` module, separate from Tauri. Release in stages, each with its own evidence:
+**Needs E7**, and depends on 6.1 and 6.2. Start from the drive and plant values in [equipment/mod.rs](../crates/ti-data/src/equipment/mod.rs). Put the calculation in a new `ti-data` module, separate from Tauri. Release in stages, each with its own evidence:
 
 | Stage | Result | Known today |
 | --- | --- | --- |
@@ -445,7 +449,7 @@ Show each total with its parts, so a player can see why it changed. Never fill a
 
 **Tolerance.** Mass within 0.5%, delta-v and acceleration within 1%, or the game's displayed rounding if that is coarser. Every reference design must pass, including the held-out ones. Cover a chemical, an electric, a nuclear and a pulse drive, one and six thrusters, and at least three hull sizes.
 
-**Done when** a stage passes. A stage that fails stays off, and its results read "Not verified".
+**Done when** a Rust test compares each enabled stage with the hand-entered reference sheet within the tolerance. An unknown part makes the total unknown. A stage that fails stays off, and its results read "Not verified".
 
 ### 6.5 Power, heat and sizing
 
@@ -461,7 +465,7 @@ Show each total with its parts, so a player can see why it changed. Never fill a
 
 ### 6.6 Build the editor
 
-**Depends on 6.3.** Can start with fixtures while E7 runs. Add a Designs tab to the Equipment page rather than a sixth page.
+**Depends on 6.3.** **Start in** [EquipmentTable](../apps/tech-tree/src/lib/components/equipment/EquipmentTable.svelte) and its [state](../apps/tech-tree/src/lib/equipment-table.svelte.ts). Can start with fixtures while E7 runs. Add a Designs tab to the Equipment page rather than a sixth page.
 
 - Slot list on the left, part picker with the existing filters, results and findings beside it. No drag and drop is needed. Selecting a slot and a part is enough.
 - "Use in design" on a part in the equipment table. Undo and redo within the editor.
@@ -478,13 +482,15 @@ Show each total with its parts, so a player can see why it changed. Never fill a
 
 ### 6.8 Compare designs and plan their research
 
-Compare two to four designs with the existing comparison view: results, costs, findings, and research left. Then pass every missing part to [`preview_goals`](../apps/tech-tree/src-tauri/src/equipment.rs), which already accepts several targets and equipment keys, and add the goals as one edit. Shared research counts once.
+**Depends on 6.2 and 6.3.** Results and costs appear as far as 6.4, 6.5 and 6.7 provide them. Compare two to four designs with the existing comparison view: results, costs, findings, and research left. Then pass every missing part to [`preview_goals`](../apps/tech-tree/src-tauri/src/equipment.rs), which already accepts several targets and equipment keys, and add the goals as one edit. Shared research counts once.
 
 **Done when** the preview equals the resulting plan for one design and for two that share projects. Test alternative routes, a part that can't be unlocked, an already planned project, and returning to the same comparison.
 
 ### 6.9 Import existing designs
 
-**Optional. Needs E1.** Read the player's own saved ship designs into the editor as copies. This also gives a larger comparison set for 6.4. Never write designs back to a save.
+**Optional. Needs E1, and depends on 6.2 and 6.3.** **Start in** [ti-save](../crates/ti-save/src/lib.rs). Read the player's own saved ship designs into the editor as copies. This also gives a larger comparison set for 6.4. Never write designs back to a save.
+
+**Done when** a synthetic save with two own designs and one of a rival gives exactly two copies, with every part in its slot. Unknown parts stay marked in their slot, a damaged design is skipped with a visible count, importing twice asks before adding duplicates, and the save's hash is unchanged.
 
 ### 6.10 Release gate
 
@@ -521,11 +527,11 @@ v1.0 adds no major feature. It means the supported scope is written down, tested
 - Write a runbook for a new build: extract, run the difference report, run data tests, recheck the formulas whose fields changed, update the list.
 - Test the oldest supported save shape and the current one. Name the oldest supported version in the guide. Parsing version 0.4.90 works, but its rules were not checked.
 
-**Done when** a simulated build with a renamed field, a removed record and a new enum value loads with clear messages. The runbook has been followed once for a real update.
+**Done when** a simulated build with a renamed field, a removed record and a new enum value loads with clear messages. The runbook has been followed once, for a real update or, if none came, for the simulated build.
 
 ### 10.3 Set and meet performance limits
 
-Choose one reference machine and record it. Proposed limits, to confirm with a first measurement:
+**Start in** [save reader](../crates/ti-save/src/lib.rs), [plan.rs](../apps/tech-tree/src-tauri/src/plan.rs) and [TreeCanvas](../apps/tech-tree/src/lib/components/tree/TreeCanvas.svelte). Choose one reference machine and record it before 4.3, which already uses it. Measure the save preview before 5.5, with a generated synthetic save of that size. Proposed limits, to confirm with a first measurement:
 
 | Operation | Limit |
 | --- | --- |
@@ -536,9 +542,11 @@ Choose one reference machine and record it. Proposed limits, to confirm with a f
 
 Measure in the real window, not only in headless Chromium. Fix what misses the limit and leave the rest alone.
 
-**Done when** a table of results is in the release notes, and a manual rerun is documented.
+**Done when** every limit is met, or the miss is listed as a known limit. The results are in the release notes with the machine and build, and the steps to measure again are documented.
 
 ### 10.4 Accessibility and polish
+
+**Start in** the [browser journeys](../apps/tech-tree/e2e/layout.spec.ts) and the [tree canvas](../apps/tech-tree/src/lib/components/tree/TreeCanvas.svelte). The list for the map comes from 5.2.
 
 - Complete every main journey by keyboard and with a screen reader, on Windows with NVDA and on Linux with Orca. The tree and map need an equivalent list.
 - Meet WCAG 2.2 AA for contrast, focus, labels and target size. The app has a dark theme only. Add an automated check to the browser journeys. It supplements the manual pass.
@@ -557,18 +565,18 @@ Measure in the real window, not only in headless Chromium. Fix what misses the l
 - Cover the failure cases: game not found, too little disk space, no permission, cancelled extraction, unsupported build. Each says what to do next.
 - Show where data is stored, and how to remove it.
 
-**Done when** three people who haven't used the app get from installation to a goal in a plan without help, or the points where they got stuck are fixed.
+**Done when** a browser journey with an empty profile gets from each starting point to its first result, and each failure case shows its next step. A packaged run on a clean profile gets from installation to a goal in a plan. Watching a few new players do the same is recommended, but doesn't block the release.
 
 ### 10.6 Languages and data support
 
-Game names and descriptions come in 14 languages. The app's own interface is English only.
+**Start in** [text.rs](../crates/ti-data/src/text.rs) and [format.ts](../apps/tech-tree/src/lib/format.ts). Game names and descriptions come in 14 languages. The app's own interface is English only.
 
 - Commit to the 14 data languages: every page renders names in each, with fallback to English and no cut-off text. Test Chinese, Japanese, Korean, Cyrillic and the longest names.
 - Use the chosen language for sorting, and one consistent format for dates and numbers.
 - **Recommendation:** v1.0 states clearly that the interface is English. Collect interface text in one catalog only when a maintainer for a first translation exists.
-- Cover every scenario in the menu, including both DLC scenarios. DLC saves have never been tested. Obtain at least one per scenario, or list them as untested.
+- Cover every scenario in the menu, including both DLC scenarios. Real DLC saves have never been tested. Cover both with synthetic saves, and list them as "not tested with a real save" until one is offered.
 
-**Done when** screenshots exist for each script, and the support table lists each scenario as tested or untested.
+**Done when** screenshots for each script show no cut-off names, and tests cover the English fallback, sorting and number formats. The support table says for each scenario whether it was tested with synthetic saves, a real save or neither.
 
 ### 10.7 Platforms and release checks
 
@@ -625,18 +633,18 @@ Carried over from the current documents. "By" names the latest release that shou
 
 | Item | Source | By |
 | --- | --- | --- |
-| Packaged desktop check with the file picker and real storage. No result is recorded in the repository. | [2.6](ROADMAP.md#26-release-gate) | v0.3 |
+| Full native desktop suite on the release candidate. **Passed so far:** 30 of 30 Linux checks at `b7f83b3`, on an unsigned, unpacked `.deb` built with Tauri's version mismatch check bypassed. The synthetic saves were unchanged. Later, `ba532af` fixed the Path view after adding the first goal, and `77f5c28` fixed the plugin version mismatch. Normal `.deb` packaging and the affected native checks then passed. **Open:** the full suite was not repeated at `cdcd32c`. These results cover the Linux `.deb` only. | [2.6](ROADMAP.md#26-release-gate) | v0.3 |
 | Armor resistance shown as 25% for a listed 0.75. Compare with the armor tooltip. | [Equipment notes](research/equipment-planning.md#open-checks) | v0.3, or keep the note in the guide |
 | Pulse drives need no external power | [Disputed claims](research/equipment-planning.md#disputed-claims) | v0.6 |
 | Missile damage shares per warhead | [Weapons](research/equipment-planning.md#weapons) | v0.6 |
 | Waste heat formula | [Power plants](research/equipment-planning.md#power-plants) | v0.6 |
 | Plants that `Any_General` excludes, radiator `collector` and vulnerability words, beam damage at range | [Open checks](research/equipment-planning.md#open-checks) | v0.6, or stay unshown |
 | Whether hab modules can skip upgrade steps | [Hab modules](research/equipment-planning.md#hab-modules) | v0.5 |
-| Saves from DLC campaigns, modded campaigns and with compression off. Damaged real saves. | [Evidence and limits](research/save-files.md#evidence-and-limits) | v1.0 |
+| Real saves from DLC campaigns, modded campaigns and with compression off. Damaged real saves. | [Evidence and limits](research/save-files.md#evidence-and-limits) | v1.0, or listed as covered by synthetic saves only |
 | Completed entries in project progress, and positive endgame counts. Known from code only. | [Evidence and limits](research/save-files.md#evidence-and-limits) | v0.4, because rates use them |
-| Milestones, objectives and nations that gate projects. Not read, so the app hides more than the game does. | [Unlock evidence](research/save-files.md#unlock-evidence-and-what-the-game-shows) | v0.4 if E1 finds them |
+| Milestones, objectives and nations that gate projects. The save notes list milestones and objectives, but the app doesn't read them, so it hides more than the game does. | [Unlock evidence](research/save-files.md#unlock-evidence-and-what-the-game-shows) | v0.4 if E1 confirms them |
 | Memory and time for large saves. Never measured. | [Save notes](research/save-files.md#3-deserialize-selected-state-records) | Before 5.5 |
-| Tests that read the developer's real saves if present, in [ti-save](../crates/ti-save/src/lib.rs) and [campaigns.rs](../apps/tech-tree/src-tauri/src/campaigns.rs). Run them only when `TI_SAVE_DIR` is set, which the first already accepts, and drop the fallback to the home folder. | This review | Before 4.1 |
+| Three tests that read real saves from the home folder by default | [Package 1](#first-work-packages) | Before v0.3 |
 
 ## Verification for each change
 
@@ -656,6 +664,7 @@ The [existing rules](ROADMAP.md#verification-for-each-change) apply. In addition
 | Research trends and conditional estimates | 4.5 |
 | Resources, income, expenditure | 4.6 |
 | Milestones, notes, saved plans | 4.3, 4.7 |
+| Notice of a newer save | 4.9 |
 | Surveyed sites, ownership, habs, fleets | 5.5 |
 | Mining comparison, filters, complementary ranking | 5.1, 5.2, 5.4 |
 | Costs, accessibility of sites | 5.3 |
@@ -664,8 +673,10 @@ The [existing rules](ROADMAP.md#verification-for-each-change) apply. In addition
 | Transfer windows and travel estimates | 5.8 |
 | Hulls, campaign and sandbox equipment, legality | 6.1, 6.3, 6.6 |
 | Mass, acceleration, delta-v, power, heat, sizing | 6.4, 6.5 |
+| Storing and importing designs | 6.2, 6.9 |
 | Ship costs, comparison, research goals | 6.7, 6.8 |
 | Backups and migrations | 10.1 |
 | Game builds, saves, languages | 10.2, 10.6 |
 | Reliability, performance, accessibility, onboarding | 10.1, 10.3, 10.4, 10.5 |
-| Platforms, release checks, mods | 10.7, 10.8, [scope decisions](#scope-decisions) |
+| Platforms, mods | 10.7, [scope decisions](#scope-decisions) |
+| Release gates | 4.10, 5.9, 6.10, 10.8 |
