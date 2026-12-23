@@ -9,6 +9,7 @@ use std::collections::HashSet;
 
 use serde_json::{Map, Value};
 use ti_data::effect_text::format_small_number;
+use ti_data::equipment::{Better, Column, EquipmentCategory, EquipmentRow, EquipmentTable, Unit};
 use ti_data::model::{self, Kind, PartKind};
 use ti_data::text::to_plain_with;
 use ti_data::{EntityId, Texts, View};
@@ -249,18 +250,18 @@ const FIELDS: &[Field] = &[
     f("expectedDamage_MJ", "Expected damage", Fmt::Num(" MJ"), COMBAT)
         .up()
         .icon("sprite:ship_damage"),
-    f("flatDamage_MJ", "Damage", Fmt::Num(" MJ"), COMBAT).up().icon("sprite:ship_damage"),
+    f("flatDamage_MJ", "Warhead damage", Fmt::Num(" MJ"), COMBAT).up().icon("sprite:ship_damage"),
     f("shotPower_MJ", "Shot power", Fmt::Num(" MJ"), COMBAT).up().icon("sprite:ship_damage"),
     f("chargingEnergy_GJ", "Charging energy", Fmt::Num(" GJ"), COMBAT).down(),
     f("targetingRange_km", "Targeting range", Fmt::Num(" km"), COMBAT).up(),
     f("cooldown_s", "Cooldown", Fmt::Num(" s"), COMBAT).down(),
-    f("salvo_shots", "Salvo", Fmt::Num(" shots"), COMBAT).up(),
+    f("salvo_shots", "Salvo", Fmt::Num(" shots"), COMBAT),
     f("intraSalvoCooldown_s", "Time between shots", Fmt::Num(" s"), COMBAT).down(),
     f("magazine", "Magazine", Fmt::Num(""), COMBAT).up(),
     f("muzzleVelocity_kps", "Muzzle velocity", Fmt::Num(" km/s"), COMBAT).up(),
     f("warheadMass_kg", "Warhead mass", Fmt::Num(" kg"), COMBAT),
     f("ammoMass_kg", "Ammo mass", Fmt::Num(" kg"), COMBAT),
-    f("flatChipping", "Armor chipping", Fmt::Pct, COMBAT).up(),
+    f("flatChipping", "Armor chipping", Fmt::Pct, COMBAT),
     f("pivotRange_deg", "Pivot range", Fmt::Num("°"), COMBAT).up(),
     f("bombardmentValue", "Bombardment", Fmt::Num(""), COMBAT).up(),
     f("wavelength_nm", "Wavelength", Fmt::Num(" nm"), COMBAT),
@@ -287,7 +288,7 @@ const FIELDS: &[Field] = &[
     f("shapedChargeAngle", "Destruction cone", Fmt::Num("°"), MISSILE),
     // Drives
     f("thrust_N", "Thrust", Fmt::Num(" N"), PROPULSION).up(),
-    f("thrustRating_GW", "Thrust rating", Fmt::Num(" GW"), PROPULSION),
+    f("thrustRating_GW", "Thrust power", Fmt::Num(" GW"), PROPULSION),
     f("thrusters", "Thrusters", Fmt::Num(""), PROPULSION),
     f("thrustCap", "Combat thrust", Fmt::Num("×"), PROPULSION).up(),
     f("propellant", "Propellant", Fmt::Enum("TIDriveTemplate."), PROPULSION),
@@ -402,6 +403,49 @@ const CREW_SALARY_YEAR: f64 = 0.1;
 /// Propellant tanks hold 100 t.
 const TANK_TONS: f64 = 100.0;
 
+/// The entity's row of the equipment comparison, for values the wiki must not derive again.
+struct Catalog {
+    table: EquipmentTable,
+    row: EquipmentRow,
+}
+
+impl Catalog {
+    /// `None` for kinds the wiki shows as listed, and for items the comparison leaves out.
+    fn load(view: &View<'_>, texts: &Texts, id: EntityId) -> Option<Catalog> {
+        use EquipmentCategory::*;
+        let category = EquipmentCategory::of(view.kind(id)).filter(|c| matches!(c, Drive | Armor | Gun | MagneticGun))?;
+        let mut table = view.equipment(texts, category, &|other| other == id);
+        let row = table.rows.pop()?;
+        Some(Catalog { table, row })
+    }
+
+    /// The column that replaces a listed field: the game ignores the drive strings, and some guns
+    /// list no damage.
+    fn replacement(&self, field: &str) -> Option<&'static str> {
+        use EquipmentCategory::*;
+        match (self.table.category, field) {
+            (Drive, "req power") => Some("requiredPower"),
+            (Drive, "thrustRating_GW") => Some("thrustPower"),
+            (Gun | MagneticGun, "damage_MJ") => Some("damage"),
+            _ => None,
+        }
+    }
+
+    /// A column and its value, unless that is missing or not applicable.
+    fn value(&self, key: &str) -> Option<(&Column, f64)> {
+        let column = &self.table.columns[self.table.column(key)?];
+        Some((column, self.table.cell(&self.row, key, None)?.value()?))
+    }
+}
+
+fn tone(better: Better) -> Tone {
+    match better {
+        Better::Higher => Tone::Up,
+        Better::Lower => Tone::Down,
+        Better::Neutral => Tone::Neutral,
+    }
+}
+
 /// Structured stats for wiki entities; research and effects have dedicated panels.
 pub fn entity_stats(view: &View<'_>, texts: &Texts, id: EntityId, spoilers: &HashSet<EntityId>) -> Option<EntityStats> {
     if matches!(
@@ -443,8 +487,21 @@ pub fn entity_stats(view: &View<'_>, texts: &Texts, id: EntityId, spoilers: &Has
         });
     }
 
+    let catalog = Catalog::load(view, texts, id);
     for spec in FIELDS {
         consumed.insert(spec.field.into());
+        if let Some((c, key)) = catalog.as_ref().and_then(|c| Some((c, c.replacement(spec.field)?))) {
+            if let Some((column, v)) = c.value(key) {
+                let detail = match key {
+                    "requiredPower" if v == 0.0 => Some("The drive powers itself".into()),
+                    "damage" => column.note.map(Into::into),
+                    _ => None,
+                };
+                let stat = b.stat(spec, format_value(spec.fmt, v), spec.tone, v, detail);
+                b.push(spec.group, stat);
+            }
+            continue;
+        }
         let Some(value) = record.get(spec.field) else {
             continue;
         };
@@ -464,9 +521,9 @@ pub fn entity_stats(view: &View<'_>, texts: &Texts, id: EntityId, spoilers: &Has
     b.tech_bonuses(record.get("techBonuses"));
     b.hab_rules(record);
     b.module_rules(record);
-    b.armor(record.get("specialties"));
+    b.armor(record.get("specialties"), catalog.as_ref());
     b.slots(record.get("shipModuleSlots"));
-    b.drive_notes(record);
+    b.drive_notes(record, catalog.as_ref());
     b.org_notes(record);
     b.links(record);
 
@@ -869,11 +926,27 @@ impl Builder<'_, '_> {
         }
     }
 
-    /// Armor specialties, labelled with the game's tooltip lines.
-    fn armor(&mut self, specialties: Option<&Value>) {
+    /// Armor specialties, labelled with the game's tooltip lines. Values and directions are the
+    /// comparison's: fewer points to halve radiation are better, and a listed 0.75 lets 75 % of
+    /// the damage through.
+    fn armor(&mut self, specialties: Option<&Value>, catalog: Option<&Catalog>) {
         for s in specialties.and_then(Value::as_array).into_iter().flatten() {
             let (Some(name), Some(v)) = (s.get("armorSpecialty").and_then(Value::as_str), s.get("value").and_then(Value::as_f64)) else {
                 continue;
+            };
+            let key = match name {
+                "None" => continue, // placeholder
+                "XRayResistance" => Some("xRayHalving"),
+                "BaryonicResistance" => Some("baryonicHalving"),
+                "ChippingResistance" => Some("chippingResistance"),
+                "KineticsResistance" => Some("kineticResistance"),
+                "LaserResistance" => Some("laserResistance"),
+                _ => None,
+            };
+            let (tone, v, value) = match key.and_then(|k| catalog?.value(k)) {
+                Some((column, v)) => (tone(column.better), v, if column.unit == Unit::Fraction { pct(v) } else { num(v) }),
+                // No record has a `…Vulnerability`, so its scale is unknown: show it as listed.
+                None => (if name.ends_with("Vulnerability") { Tone::Down } else { Tone::Neutral }, v, num(v)),
             };
             let label = self
                 .texts
@@ -881,12 +954,9 @@ impl Builder<'_, '_> {
                 .map(|t| to_plain_with(t, &mut |_| Some(String::new())).trim().trim_end_matches(':').trim().to_string())
                 .filter(|t| !t.is_empty())
                 .unwrap_or_else(|| humanize(name));
-            let tone = if name.ends_with("Vulnerability") { Tone::Down } else { Tone::Up };
-            // X-ray/baryonic entries are absolute armor points; the others fractional bonuses.
-            let points = matches!(name, "XRayResistance" | "BaryonicResistance");
             let stat = Stat {
                 label,
-                value: if points { num(v) } else { pct(v) },
+                value,
                 detail: None,
                 sentiment: sentiment(tone, v).into(),
                 icon: self.icon("sprite:armor"),
@@ -923,15 +993,17 @@ impl Builder<'_, '_> {
         }
     }
 
-    fn drive_notes(&mut self, record: &Map<String, Value>) {
+    fn drive_notes(&mut self, record: &Map<String, Value>, catalog: Option<&Catalog>) {
+        // The comparison also resolves `Calc`.
+        let cooling = |v| catalog.is_some_and(|c| c.row.has("cooling", v));
         let key = match record.get("cooling").and_then(Value::as_str) {
-            Some("Closed") => "TIDriveTemplate.ClosedCycle",
-            Some("Open") => "TIDriveTemplate.OpenCycle",
+            Some(_) if cooling("closed") => "TIDriveTemplate.ClosedCycle",
+            Some(_) if cooling("open") => "TIDriveTemplate.OpenCycle",
             Some(other) => {
                 let stat = Stat {
                     label: "Cooling".into(),
                     value: if other == "Calc" {
-                        "Depends on exhaust velocity".into()
+                        "Depends on propellant flow".into()
                     } else {
                         humanize(other)
                     },
@@ -1328,6 +1400,7 @@ mod tests {
         assert_eq!(value(&s, "thrust_N").value, "6,000 N");
         assert_eq!(value(&s, "EV_kps").value, "78.4 km/s");
         assert_eq!(value(&s, "req power").value, "0.29 GW");
+        assert!(s.notes.iter().any(|n| n.contains("closed-cycle")), "{:?}", s.notes);
         assert_eq!(value(&s, "requiredPowerPlant").value, "Any Reactor");
         let missile = stats("TIMissileTemplate", "LanceheadMissileBay");
         assert_eq!(value(&missile, "salvo_shots").value, "8 shots");
@@ -1337,7 +1410,7 @@ mod tests {
         assert!(missile.tags.contains(&"Penetrator".into()));
         let armor = stats("TIShipArmorTemplate", "BoronCarbideArmor");
         assert_eq!(value(&armor, "specialties.XRayResistance").value, "1");
-        assert_eq!(value(&armor, "specialties.KineticsResistance").value, "75%");
+        assert_eq!(value(&armor, "specialties.KineticsResistance").value, "25%");
         assert_eq!(
             value(&stats("TIShipArmorTemplate", "SteelArmor"), "weightedBuildMaterials.volatiles").value,
             "0.002"
@@ -1354,6 +1427,77 @@ mod tests {
                 assert!(g.stats.iter().all(|st| !is_presentation(&st.field)), "{:?}", g.stats);
             }
         }
+    }
+
+    /// Wiki and comparison must agree, also where the files list something else.
+    #[test]
+    fn equipment_stats_match_the_comparison() {
+        use serde_json::json;
+        use ti_data::test_support::{dataset, id};
+        const DRIVE: &str = "TIDriveTemplate";
+        const ARMOR: &str = "TIShipArmorTemplate";
+        const COIL: &str = "TIMagneticGunTemplate";
+        let drive = |name: &str, class: &str, thrust: f64| {
+            json!({"dataName": name, "driveClassification": class, "thrusters": 1, "thrust_N": thrust, "EV_kps": 40, "efficiency": 0.5,
+                   "cooling": "Calc", "req power": "1,234.000", "thrustRating_GW": "1,234.000"})
+        };
+        let specialty = |name: &str, value: f64| json!({"armorSpecialty": name, "value": value});
+        let ds = dataset(
+            &[
+                (ti_data::scenario::META, vec![ti_data::test_support::scenario("S", 1, &[], None)]),
+                (
+                    DRIVE,
+                    vec![
+                        drive("Fusionx1", "Fusion_Thermal", 36_000_000.0),
+                        drive("Ionx1", "Electrostatic", 1000.0),
+                        drive("Pulsex1", "Fission_Pulse", 1000.0),
+                        drive("Newx1", "Warp", 1000.0),
+                    ],
+                ),
+                (
+                    ARMOR,
+                    vec![json!({"dataName": "A", "heatofVaporization_MJkg": 8, "density_kgm3": 5000, "specialties": [
+                        specialty("XRayResistance", 0.27), specialty("BaryonicResistance", 4.6), specialty("ChippingResistance", 0.75),
+                        specialty("LaserResistance", 1.2), specialty("KineticsVulnerability", 1.5), specialty("None", 0.0),
+                    ]})],
+                ),
+                (
+                    COIL,
+                    vec![json!({"dataName": "Coil", "mount": "OneHull", "warheadMass_kg": 2, "muzzleVelocity_kps": 3})],
+                ),
+            ],
+            json!({"TIDriveTemplate.OpenCycle": "open", "TIDriveTemplate.ClosedCycle": "closed"}),
+        );
+        let texts = Texts::load(&ds, "en").unwrap();
+        let view = ds.overview();
+        let get = |template, name| entity_stats(&view, &texts, id(&ds, template, name), &HashSet::new()).unwrap();
+        let shown = |s: &EntityStats, field: &str| {
+            let st = value(s, field);
+            (st.value.clone(), st.sentiment.clone())
+        };
+        let is = |value: &str, sentiment: &str| (value.to_string(), sentiment.to_string());
+
+        let fusion = get(DRIVE, "Fusionx1");
+        assert_eq!(value(&fusion, "req power").value, "1,440 GW");
+        assert_eq!(value(&fusion, "thrustRating_GW").value, "720 GW");
+        assert_eq!(fusion.notes, ["open"]);
+        assert_eq!(get(DRIVE, "Ionx1").notes, ["closed"]);
+        // The string claims a demand that a pulse drive doesn't have.
+        let pulse = get(DRIVE, "Pulsex1");
+        assert_eq!(value(&pulse, "req power").value, "0 GW");
+        assert_eq!(value(&pulse, "req power").detail.as_deref(), Some("The drive powers itself"));
+        // Unknown class: no claim at all.
+        assert!(get(DRIVE, "Newx1").groups.iter().flat_map(|g| &g.stats).all(|st| st.field != "req power"));
+
+        let armor = get(ARMOR, "A");
+        assert_eq!(shown(&armor, "specialties.XRayResistance"), is("0.27", "bad"));
+        assert_eq!(shown(&armor, "specialties.BaryonicResistance"), is("4.6", "bad"));
+        assert_eq!(shown(&armor, "specialties.ChippingResistance"), is("25%", "good"));
+        assert_eq!(shown(&armor, "specialties.LaserResistance"), is("-20%", "bad"));
+        assert_eq!(shown(&armor, "specialties.KineticsVulnerability"), is("1.5", "bad"));
+        assert!(armor.groups.iter().flat_map(|g| &g.stats).all(|st| st.field != "specialties.None"));
+
+        assert_eq!(value(&get(COIL, "Coil"), "damage_MJ").value, "9 MJ");
     }
 
     #[test]
