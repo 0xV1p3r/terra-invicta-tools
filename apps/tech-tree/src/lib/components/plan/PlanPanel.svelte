@@ -22,7 +22,9 @@
 	import { ScrollArea } from '#lib/components/ui/scroll-area/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
-	import { formatCost, formatCostFull, readableKey } from '#lib/format.ts';
+	import { formatChange, formatCost, formatCostFull, readableKey } from '#lib/format.ts';
+	import { cheaperOption, planChange, type NextStep } from '#lib/plan-view.ts';
+	import { settings } from '#lib/settings.svelte.ts';
 	import { app } from '#lib/state.svelte.ts';
 	import {
 		panelHeader,
@@ -34,8 +36,6 @@
 	import { planUi, STATUS_ICONS } from './plan-ui.svelte.ts';
 
 	const AUTO = '__auto__';
-	/** Research-next rows shown per kind before "Show all". */
-	const NEXT_PREVIEW = 5;
 
 	/** The plan as shown: statuses, steps, names and kinds of what it mentions. */
 	const view = $derived(campaign.view);
@@ -46,16 +46,6 @@
 	/** Finished goals only have a key. */
 	const nameOf = (key: EntityKey) => view.ref(key)?.name ?? readableKey(key);
 
-	const next = $derived.by(() => {
-		const steps = (plan?.next ?? []).flatMap((key) => {
-			const step = view.step(key);
-			return step ? [step] : [];
-		});
-		return {
-			tech: steps.filter((s) => s.entity.kind === 'tech'),
-			project: steps.filter((s) => s.entity.kind === 'project')
-		};
-	});
 	let showAll = $state<Record<'tech' | 'project', boolean>>({ tech: false, project: false });
 
 	function navigate(key: EntityKey) {
@@ -63,9 +53,19 @@
 	}
 
 	function choiceLabel(c: PlanChoice) {
-		const chosen = c.options.find((o) => o.key === c.chosen)?.name ?? nameOf(c.chosen);
-		return c.picked ? chosen : `Auto: ${chosen}`;
+		return c.picked ? nameOf(c.chosen) : `Auto: ${nameOf(c.chosen)}`;
 	}
+
+	/** Why a step is ranked where it is under "Research next". */
+	function nextReason({ unblocks, dependent }: NextStep) {
+		if (!dependent) return 'Goal';
+		const goal = view.isGoal(dependent) ? ' (goal)' : '';
+		return `Unblocks ${unblocks} ${unblocks === 1 ? 'step' : 'steps'}, first ${nameOf(dependent)}${goal}`;
+	}
+
+	/** Techs are paid for by every faction, so their points aren't all the player's. */
+	const spent = (step: PlanStep) =>
+		`${formatCostFull(step.progress)} spent${step.entity.kind === 'tech' ? ' by all factions' : ''}`;
 </script>
 
 {#snippet section(title: string, hint?: string)}
@@ -129,11 +129,16 @@
 	{@render statusIcon(status)}
 {/snippet}
 
-{#snippet stepRow(step: PlanStep, actionable: boolean)}
+{#snippet stepRow(step: PlanStep, actionable: boolean, detail?: string)}
 	{@const key = step.entity.key}
 	<li class="flex min-w-0 items-center gap-1">
 		{@render rowStart(view.stepNumber(key), view.status(key))}
-		<span class="flex min-w-0 flex-1">{@render entityName(key)}</span>
+		<span class="grid min-w-0 flex-1 justify-items-start">
+			{@render entityName(key)}
+			{#if detail}
+				<span class="px-1 text-xs wrap-anywhere text-muted-foreground tabular-nums">{detail}</span>
+			{/if}
+		</span>
 		{#if view.isGoal(key)}<Target
 				class="size-3.5 shrink-0 text-muted-foreground"
 				aria-label="Goal"
@@ -144,7 +149,7 @@
 			/>{/if}
 		<span
 			class="min-w-10 shrink-0 text-right text-xs text-muted-foreground tabular-nums"
-			title={`${formatCostFull(step.cost)} research points still needed${step.progress ? ` (${formatCostFull(step.progress)} put in)` : ''}`}
+			title={`${formatCostFull(step.cost)} research points still needed${step.progress ? ` (${spent(step)})` : ''}`}
 		>
 			{formatCost(step.cost)}{step.progress ? ' left' : ''}
 		</span>
@@ -154,6 +159,57 @@
 			<span class="size-7 shrink-0" aria-hidden="true"></span>
 		{/if}
 	</li>
+{/snippet}
+
+<!-- What each option of a choice costs: Auto's estimate next to the difference for the whole plan. -->
+{#snippet choiceCosts(choice: PlanChoice)}
+	{@const cheaper = cheaperOption(choice)}
+	<table class="w-full text-xs text-muted-foreground tabular-nums">
+		<thead>
+			<tr>
+				<th class="sr-only">Option</th>
+				<th class="pl-2 text-right font-normal">Estimate</th>
+				<th class="pl-2 text-right font-normal whitespace-nowrap">Whole plan</th>
+			</tr>
+		</thead>
+		<tbody>
+			{#each choice.options as option (option.entity.key)}
+				{@const chosen = option.entity.key === choice.chosen}
+				{@const change = planChange(option)}
+				<tr class={chosen ? 'text-foreground' : ''}>
+					<th class="w-full py-0.5 text-left font-normal wrap-anywhere" scope="row">
+						{option.entity.name}
+					</th>
+					<td
+						class="pl-2 text-right whitespace-nowrap"
+						title="About {formatCostFull(option.estimate)} research points more"
+					>
+						≈ {formatChange(option.estimate)}
+					</td>
+					<td
+						class="pl-2 text-right whitespace-nowrap"
+						title={option.change
+							? `Techs ${formatChange(option.change.tech)}, projects ${formatChange(option.change.project)}`
+							: undefined}
+					>
+						{chosen ? 'In plan' : change === null ? '–' : formatChange(change)}
+					</td>
+				</tr>
+			{/each}
+		</tbody>
+	</table>
+	{#if choice.picked}
+		<p class="text-xs text-muted-foreground">
+			{choice.auto === choice.chosen
+				? 'Your pick, as Auto would choose.'
+				: `Your pick. Auto would take ${nameOf(choice.auto)}.`}
+		</p>
+	{:else if cheaper}
+		<p class="text-xs text-muted-foreground">
+			{cheaper.entity.name} would make the whole plan cheaper. Auto can't see what later goals and choices
+			share.
+		</p>
+	{/if}
 {/snippet}
 
 <aside class="flex h-full min-h-0 flex-col border-r bg-card" aria-label="Research plan">
@@ -286,11 +342,16 @@
 					</p>
 				{/if}
 
-				{#if plan.next.length}
+				{#if view.state === 'ready'}
 					{@render section('Research next')}
+					<p class="mb-2 text-xs text-muted-foreground">
+						Steps that unblock the most come first, ties in plan order.
+					</p>
 					{#each [{ kind: 'tech' as const, label: 'Techs', hint: 'Shared by all factions', icon: FlaskConical }, { kind: 'project' as const, label: 'Projects', hint: active.save ? 'Unlocked in save' : 'Check unlocks in game', icon: Wrench }] as group (group.kind)}
-						{@const rows = next[group.kind]}
-						{#if rows.length}
+						{@const total = view.next(group.kind).length}
+						{@const preview = view.next(group.kind, false)}
+						{@const rows = showAll[group.kind] ? view.next(group.kind) : preview}
+						{#if total}
 							<div class="mb-2">
 								<h4 class="mb-1 flex items-center gap-1.5 {subHeading}">
 									<group.icon class="size-3.5 text-muted-foreground" />
@@ -298,25 +359,44 @@
 									<span class="font-normal text-muted-foreground">· {group.hint}</span>
 								</h4>
 								<ul class="grid gap-0.5">
-									{#each showAll[group.kind] ? rows : rows.slice(0, NEXT_PREVIEW) as step (step.entity.key)}
-										{@render stepRow(step, true)}
+									{#each rows as row (row.key)}
+										{@render stepRow(row.step, true, nextReason(row))}
 									{/each}
 								</ul>
-								{#if rows.length > NEXT_PREVIEW}
+								{#if total > preview.length}
 									<Button
 										variant="link"
 										class="h-auto px-1 py-0.5 text-xs text-muted-foreground"
 										onclick={() => (showAll[group.kind] = !showAll[group.kind])}
 									>
-										{showAll[group.kind] ? 'Show less' : `Show all ${rows.length}`}
+										{showAll[group.kind] ? 'Show less' : `Show all ${total}`}
 									</Button>
 								{/if}
 							</div>
 						{/if}
 					{/each}
-				{:else if plan.steps.some((step) => view.status(step.entity.key) === 'notUnlocked')}
+				{:else if view.state === 'waiting'}
+					{@const blocker = view.blocker(settings.wikiSpoilers)}
+					{@render section('Waiting for discovery')}
+					{#if blocker}
+						<div class="flex min-w-0 items-center gap-1">
+							{@render statusIcon('notUnlocked')}
+							{@render entityName(blocker.key)}
+						</div>
+					{/if}
+					<p class="mt-1 text-muted-foreground">
+						No step is ready: {blocker
+							? 'its prerequisites are met, but the save has not unlocked it.'
+							: 'the save has not unlocked the project that comes next.'} Update from a newer save once
+						the game offers it.
+					</p>
+				{:else if view.state === 'complete'}
+					<p class="mt-4 flex items-center gap-2 text-muted-foreground">
+						<CircleCheck class="size-4" /> All goals are researched.
+					</p>
+				{:else if view.state === 'unavailable'}
 					<p class="mt-4 text-muted-foreground">
-						No step is ready. Check project unlocks in the game or update from a newer save.
+						Nothing to plan: the goals left can't be researched in this campaign.
 					</p>
 				{/if}
 
@@ -335,14 +415,21 @@
 						{:else}
 							Points left before speed bonuses.
 						{/if}
+						All factions pay for techs, only you for projects.
 					</p>
 				{/if}
 
 				{#if plan.choices.length}
 					{@render section('Choices', 'Any one of')}
-					<ul class="grid gap-2">
+					<p class="mb-2 text-xs text-muted-foreground">
+						Auto takes the option estimated to add the fewest points to the goals and choices before
+						it. “Whole plan” is what the plan's total really changes by if you switch.
+					</p>
+					<ul class="grid grid-cols-1 gap-2">
 						{#each plan.choices as choice (`${choice.node.key}:${choice.group}`)}
-							<li class="grid gap-1 rounded-md border border-dashed px-2 py-1.5">
+							<li
+								class="grid min-w-0 grid-cols-1 gap-1 rounded-md border border-dashed px-2 py-1.5"
+							>
 								<span class="flex min-w-0">{@render entityName(choice.node.key)}</span>
 								<Select.Root
 									type="single"
@@ -358,17 +445,18 @@
 										<span class="truncate">{choiceLabel(choice)}</span>
 									</Select.Trigger>
 									<Select.Content>
-										<Select.Item value={AUTO} label="Auto (estimated cost)">
-											Auto (estimated cost)
+										<Select.Item value={AUTO} label="Auto: {nameOf(choice.auto)}">
+											Auto: {nameOf(choice.auto)}
 										</Select.Item>
 										<Select.Separator />
-										{#each choice.options as option (option.key)}
-											<Select.Item value={option.key} label={option.name}>
-												<EntityIcon entity={option} size={16} />{option.name}
+										{#each choice.options as { entity } (entity.key)}
+											<Select.Item value={entity.key} label={entity.name}>
+												<EntityIcon {entity} size={16} />{entity.name}
 											</Select.Item>
 										{/each}
 									</Select.Content>
 								</Select.Root>
+								{@render choiceCosts(choice)}
 							</li>
 						{/each}
 					</ul>
@@ -383,14 +471,14 @@
 						</summary>
 						<ol class="mt-2 grid gap-0.5">
 							{#each plan.steps as step (step.entity.key)}
-								{@render stepRow(step, false)}
+								{@render stepRow(
+									step,
+									false,
+									step.progress ? `${spent(step)} · ${formatCostFull(step.cost)} left` : undefined
+								)}
 							{/each}
 						</ol>
 					</details>
-				{:else if goals.length && goals.every((key) => view.status(key) === 'done')}
-					<p class="mt-4 flex items-center gap-2 text-muted-foreground">
-						<CircleCheck class="size-4" /> All goals are researched.
-					</p>
 				{/if}
 			{/if}
 		</div>

@@ -2,6 +2,7 @@
 import type { EntityKey } from "./EntityKey";
 import type { EntityRef } from "./EntityRef";
 import type { PlanChoice } from "./PlanChoice";
+import type { PlanNext } from "./PlanNext";
 import type { PlanStatus } from "./PlanStatus";
 import type { PlanStep } from "./PlanStep";
 
@@ -14,9 +15,9 @@ export type PlanResult = {
  */
 status: { [key in EntityKey]: PlanStatus }, steps: Array<PlanStep>, 
 /**
- * Keys of the available steps, most unblocking first: what to research next.
+ * The available steps, most unblocking first, then in plan order: what to research next.
  */
-next: Array<EntityKey>, choices: Array<PlanChoice>, techCost: number, projectCost: number, 
+next: Array<PlanNext>, choices: Array<PlanChoice>, techCost: number, projectCost: number, 
 /**
  * Campaign research speed the costs are divided by (1 without an imported save).
  */

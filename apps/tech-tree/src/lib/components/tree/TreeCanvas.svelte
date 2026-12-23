@@ -980,7 +980,9 @@
 				class="pointer-events-none absolute inset-0 grid place-content-center justify-items-center gap-3 text-muted-foreground"
 			>
 				{#if view.kind === 'path'}
-					{#if campaign.active?.goals.length}
+					{#if campaign.view.state === 'unavailable'}
+						The goals left can't be researched in this campaign.
+					{:else if campaign.active?.goals.length}
 						All goals are researched.
 					{:else}
 						No goals yet. Add goals from the full tree (right-click research) or the details panel.

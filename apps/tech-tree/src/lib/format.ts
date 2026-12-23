@@ -17,6 +17,12 @@ export function formatCostFull(cost: number | null | undefined): string {
 	return cost == null ? '–' : Math.round(cost).toLocaleString('en-US');
 }
 
+/** A change of a cost, compact and signed: 4500 → "+4.5k", -500 → "−500", 0 → "±0". */
+export function formatChange(change: number): string {
+	if (Math.round(change) === 0) return '±0';
+	return `${change > 0 ? '+' : '−'}${formatCost(Math.abs(change))}`;
+}
+
 export const KIND_LABELS: Record<EntityKind, string> = {
 	tech: 'Tech',
 	project: 'Project',

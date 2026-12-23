@@ -10,6 +10,9 @@ import type {
 	EntityKey,
 	EntityKind,
 	EntityRef,
+	PlanChoice,
+	PlanNext,
+	PlanOption,
 	PlanResult,
 	PlanStatus,
 	PlanStep
@@ -57,6 +60,39 @@ export interface GoalRemaining {
 	cost: number;
 	/** Earlier goals are not researched yet, so `cost` includes their steps too. */
 	withEarlier: boolean;
+}
+
+/**
+ * Where the plan as a whole stands: `empty` without goals, `ready` with something to research
+ * now, `waiting` with steps left but none the save has unlocked, `complete` with every goal
+ * researched, `unavailable` if no other goal can be reached, and `pending` while the plan doesn't
+ * cover the goals yet.
+ */
+export type PlanState = 'pending' | 'empty' | 'ready' | 'waiting' | 'complete' | 'unavailable';
+
+/** A step to research next, with the reason for its rank. */
+export interface NextStep extends PlanNext {
+	step: PlanStep;
+}
+
+/** Research-next rows shown per kind before "Show all". */
+const NEXT_PREVIEW = 5;
+
+/** How picking `option` changes the whole plan's points, techs and projects together. */
+export function planChange(option: PlanOption): number | null {
+	return option.change && option.change.tech + option.change.project;
+}
+
+/**
+ * The option that would save the most over the whole plan compared with the chosen one, if any
+ * does: Auto's estimates don't look ahead to later goals and choices.
+ */
+export function cheaperOption(choice: PlanChoice): PlanOption | null {
+	const saving = (o: PlanOption) => Math.round(-(planChange(o) ?? 0));
+	return choice.options.reduce<PlanOption | null>(
+		(best, o) => (saving(o) > (best ? saving(best) : 0) ? o : best),
+		null
+	);
 }
 
 /** The campaign state a plan view reads besides the plan. */
@@ -107,7 +143,7 @@ export class PlanView {
 		for (const r of this.plan?.unreachable ?? []) refs.set(r.key, r);
 		for (const c of this.plan?.choices ?? []) {
 			refs.set(c.node.key, c.node);
-			for (const o of c.options) refs.set(o.key, o);
+			for (const o of c.options) refs.set(o.entity.key, o.entity);
 		}
 		this.refs = refs;
 	}
@@ -127,6 +163,43 @@ export class PlanView {
 	stepNumber(key: EntityKey): number | undefined {
 		const i = this.stepIndex.get(key);
 		return i === undefined ? undefined : i + 1;
+	}
+
+	get state(): PlanState {
+		const plan = this.plan;
+		if (!plan) return 'pending';
+		if (!this.goals.length) return 'empty';
+		if (plan.next.length) return 'ready';
+		if (plan.steps.length) return 'waiting';
+		const open = this.goals.filter((key) => this.status(key) !== 'done');
+		if (!open.length) return 'complete';
+		const lost = new Set([...plan.unknown, ...plan.unreachable.map((r) => r.key)]);
+		// A goal just added is in neither: its plan is on the way.
+		return open.every((key) => lost.has(key)) ? 'unavailable' : 'pending';
+	}
+
+	/**
+	 * Techs or projects to research next, most unblocking first (ties in plan order). Unless
+	 * `all`, only the first few and what is being researched already.
+	 */
+	next(kind: 'tech' | 'project', all = true): NextStep[] {
+		return (this.plan?.next ?? [])
+			.flatMap((n) => {
+				const step = this.step(n.key);
+				return step?.entity.kind === kind ? [{ ...n, step }] : [];
+			})
+			.filter((n, i) => all || i < NEXT_PREVIEW || n.step.active);
+	}
+
+	/**
+	 * The first step whose prerequisites are met but which the save has not unlocked. Null if
+	 * there is none, or only ones that may not be named (`spoilers` off).
+	 */
+	blocker(spoilers: boolean): EntityRef | null {
+		const step = this.plan?.steps.find(
+			({ entity }) => this.status(entity.key) === 'notUnlocked' && (spoilers || !entity.spoiler)
+		);
+		return step?.entity ?? null;
 	}
 
 	isGoal(key: EntityKey): boolean {

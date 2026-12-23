@@ -4,10 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use ti_data::{EntityId, Picks, Planner, Progress, Status, Texts, View, model};
+use ti_data::{Choice, EntityId, Picks, Plan, Planner, Progress, Status, Texts, View, model};
 
 use crate::commands::{GraphLayout, build_graph};
-use crate::dto::{Campaign, Completion, PlanChoice, PlanResult, PlanStatus, PlanStep, ScopeArgs, TreeGraph, Unmarked};
+use crate::dto::{Campaign, Completion, PlanChange, PlanChoice, PlanNext, PlanOption, PlanResult, PlanStatus, PlanStep, ScopeArgs, TreeGraph, Unmarked};
 use crate::error::{CmdError, CmdResult};
 use crate::refs::{self, entity_ref};
 use crate::scope;
@@ -89,47 +89,48 @@ impl<'d> CampaignPlan<'d> {
         let graph = view.research_graph();
         let status: BTreeMap<String, PlanStatus> = graph.nodes().iter().map(|&id| (refs::key(view, id), self.status(&planner, id))).collect();
         let plan = planner.plan(&r.goals, &r.picks);
-        let (mut tech_cost, mut project_cost) = (0.0, 0.0);
+        let cost = self.cost(&planner, &plan);
         let steps: Vec<PlanStep> = plan
             .steps
             .iter()
-            .map(|&id| {
-                let cost = planner.remaining(id);
-                if view.kind(id) == model::Kind::Tech {
-                    tech_cost += cost;
-                } else {
-                    project_cost += cost;
-                }
-                PlanStep {
-                    entity: entity_ref(view, texts, id, spoilers),
-                    cost,
-                    progress: r.points.get(&id).copied().unwrap_or(0.0),
-                    active: r.active.contains(&id),
-                }
+            .map(|&id| PlanStep {
+                entity: entity_ref(view, texts, id, spoilers),
+                cost: planner.remaining(id),
+                progress: r.points.get(&id).copied().unwrap_or(0.0),
+                active: r.active.contains(&id),
             })
             .collect();
-        let mut next: Vec<_> = steps
+        let mut next: Vec<PlanNext> = plan
+            .steps
             .iter()
             .zip(plan.unblocks())
-            .filter(|(step, _)| status[&step.entity.key] == PlanStatus::Available)
+            .filter(|(id, _)| self.status(&planner, **id) == PlanStatus::Available)
+            .map(|(&id, unblocks)| PlanNext {
+                key: refs::key(view, id),
+                unblocks,
+                dependent: plan.next_dependent(id).map(|d| refs::key(view, d)),
+            })
             .collect();
         // Stable sort preserves research order for ties.
-        next.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
-        let next = next.into_iter().map(|(step, _)| step.entity.key.clone()).collect();
+        next.sort_by_key(|n| std::cmp::Reverse(n.unblocks));
         let choices = plan
             .choices
             .iter()
             .map(|c| PlanChoice {
                 node: entity_ref(view, texts, c.node, spoilers),
                 group: c.group,
-                options: graph.requirements(c.node)[c.group]
+                options: c
                     .options
                     .iter()
-                    .filter(|o| graph.is_obtainable(**o))
-                    .map(|&o| entity_ref(view, texts, o, spoilers))
+                    .map(|&(option, estimate)| PlanOption {
+                        entity: entity_ref(view, texts, option, spoilers),
+                        estimate,
+                        change: self.change(&planner, c, option, cost),
+                    })
                     .collect(),
                 chosen: refs::key(view, c.chosen),
                 picked: c.picked,
+                auto: refs::key(view, c.auto),
             })
             .collect();
         PlanResult {
@@ -137,12 +138,44 @@ impl<'d> CampaignPlan<'d> {
             steps,
             next,
             choices,
-            tech_cost,
-            project_cost,
+            tech_cost: cost.tech,
+            project_cost: cost.project,
             research_speed: r.research_speed,
             unreachable: plan.unreachable.iter().map(|&id| entity_ref(view, texts, id, spoilers)).collect(),
             unknown: r.unknown.clone(),
         }
+    }
+
+    /// Points left for a plan's steps, by who pays them.
+    fn cost(&self, planner: &Planner<'_, 'd>, plan: &Plan) -> PlanChange {
+        let mut cost = PlanChange { tech: 0.0, project: 0.0 };
+        for &id in &plan.steps {
+            match self.view.kind(id) {
+                model::Kind::Tech => cost.tech += planner.remaining(id),
+                _ => cost.project += planner.remaining(id),
+            }
+        }
+        cost
+    }
+
+    /// How the plan's cost (`current`) changes by picking `option` for `choice`: the whole plan is
+    /// worked out again with that pick, so Auto may decide other choices differently too.
+    fn change(&self, planner: &Planner<'_, 'd>, choice: &Choice, option: EntityId, current: PlanChange) -> Option<PlanChange> {
+        if option == choice.chosen {
+            return None;
+        }
+        let mut picks = self.state.picks.clone();
+        picks.insert((choice.node, choice.group), option);
+        let plan = planner.plan(&self.state.goals, &picks);
+        let same = |c: &&Choice| (c.node, c.group) == (choice.node, choice.group);
+        if plan.choices.iter().find(same).is_some_and(|c| c.chosen != option) {
+            return None;
+        }
+        let cost = self.cost(planner, &plan);
+        Some(PlanChange {
+            tech: cost.tech - current.tech,
+            project: cost.project - current.project,
+        })
     }
 
     /// The plan's path as a tree of its own: the research still needed for the goals (the plan's
@@ -388,7 +421,14 @@ mod tests {
         // the save has not unlocked R
         assert_eq!(result.status[R], PlanStatus::NotUnlocked);
         assert_eq!(result.status[C], PlanStatus::Available);
-        assert_eq!(result.next, [B.to_string()]);
+        assert_eq!(
+            result.next,
+            [PlanNext {
+                key: B.into(),
+                unblocks: 1,
+                dependent: Some(G.into())
+            }]
+        );
 
         let graph = p.graph(true);
         assert_eq!(graph.total_cost, result.tech_cost + result.project_cost);
@@ -633,6 +673,49 @@ mod tests {
         assert_eq!(plan(&ds, &c).up_to(C_OR_D).unwrap(), [C, C_OR_D]);
     }
 
+    /// Per option of the only choice: estimate and change of the whole plan's tech points.
+    fn options(r: &PlanResult) -> Vec<(&str, f64, Option<f64>)> {
+        let [choice] = &r.choices[..] else { panic!("one choice") };
+        choice
+            .options
+            .iter()
+            .map(|o| (o.entity.key.as_str(), o.estimate, o.change.map(|c| c.tech)))
+            .collect()
+    }
+
+    #[test]
+    fn choices_are_explained_locally_and_for_the_whole_plan() {
+        use planning::{A, B, C, C_OR_D, D, G, NEEDS_X};
+        let ds = planning::dataset();
+        let mut c = imported(&ds, &planning::first_save(), &[G]);
+        let result = plan(&ds, &c).result();
+        assert_eq!(options(&result), [(A, 5000.0, Some(4500.0)), (B, 500.0, None)]);
+        assert_eq!((result.choices[0].chosen.as_str(), result.choices[0].picked), (B, false));
+        // with A picked, Auto's option and what it would save stay visible
+        c.picks = vec![pick(G, A)];
+        let result = plan(&ds, &c).result();
+        assert_eq!(options(&result), [(A, 5000.0, None), (B, 500.0, Some(-4500.0))]);
+        assert_eq!((result.choices[0].auto.as_str(), result.choices[0].picked), (B, true));
+
+        // goal order: with X paid for by an earlier goal, D is the cheap one
+        let c = imported(&ds, &planning::first_save(), &[NEEDS_X, C_OR_D]);
+        assert_eq!(options(&plan(&ds, &c).result()), [(C, 2000.0, Some(1500.0)), (D, 500.0, None)]);
+        // The other way around the estimate can't see that the later goal needs X as well; the
+        // whole-plan change shows what it missed.
+        let c = imported(&ds, &planning::first_save(), &[C_OR_D, NEEDS_X]);
+        assert_eq!(options(&plan(&ds, &c).result()), [(C, 2000.0, None), (D, 4500.0, Some(-1500.0))]);
+    }
+
+    #[test]
+    fn next_is_ranked_by_what_it_unblocks_then_plan_order() {
+        use planning::{JOIN, LEFT, NEEDS_X, REPEAT, SHARED, SOLO, X};
+        let ds = planning::dataset();
+        let c = imported(&ds, &planning::first_save(), &[SOLO, REPEAT, NEEDS_X, JOIN]);
+        let result = plan(&ds, &c).result();
+        let next: Vec<_> = result.next.iter().map(|n| (n.key.as_str(), n.unblocks, n.dependent.as_deref())).collect();
+        assert_eq!(next, [(SHARED, 3, Some(LEFT)), (X, 1, Some(NEEDS_X)), (SOLO, 0, None), (REPEAT, 0, None)]);
+    }
+
     fn real_campaign(b: &Backend) -> Campaign {
         let s = b.ds.scenarios().iter().find(|s| s.data_name == "2026Scenario").expect("2026 scenario");
         Campaign {
@@ -659,6 +742,11 @@ mod tests {
         assert_eq!(keys.last(), Some(&goal));
         assert!(!plan.next.is_empty());
         assert!(plan.tech_cost > 0.0);
+        for c in &plan.choices {
+            let chosen = c.options.iter().find(|o| o.entity.key == c.chosen).unwrap();
+            assert!(c.options.iter().all(|o| o.estimate >= chosen.estimate));
+            assert!(c.options.iter().all(|o| o.change.is_none() == (o.entity.key == c.chosen)));
+        }
 
         // the path holds exactly the plan's steps, linked by their requirements
         let path = p.graph(true);

@@ -91,7 +91,10 @@ export type { PlanPick } from './generated/PlanPick';
 import type { PlanStatus } from './generated/PlanStatus';
 export type { PlanStatus } from './generated/PlanStatus';
 export type { PlanStep } from './generated/PlanStep';
+export type { PlanNext } from './generated/PlanNext';
 export type { PlanChoice } from './generated/PlanChoice';
+export type { PlanOption } from './generated/PlanOption';
+export type { PlanChange } from './generated/PlanChange';
 import type { PlanResult } from './generated/PlanResult';
 export type { PlanResult } from './generated/PlanResult';
 import type { Unmarked } from './generated/Unmarked';
@@ -582,7 +585,7 @@ async function mockPlan(campaign: Campaign): Promise<PlanResult> {
 		...plan,
 		status,
 		steps,
-		next: plan.next.filter((key) => !done.has(key)),
+		next: plan.next.filter((n) => !done.has(n.key)),
 		techCost: cost(true),
 		projectCost: cost(false)
 	};

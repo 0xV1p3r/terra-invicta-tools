@@ -1135,7 +1135,22 @@ pub struct PlanStep {
     pub active: bool,
 }
 
-/// An "any of" requirement the plan decided.
+/// A step to research next, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/lib/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct PlanNext {
+    #[cfg_attr(test, ts(as = "EntityKey"))]
+    pub key: String,
+    /// Later steps that need it, directly or not.
+    pub unblocks: usize,
+    /// The first step that needs it directly (`None`: only planned for itself, a goal).
+    #[cfg_attr(test, ts(as = "Option<EntityKey>"))]
+    pub dependent: Option<String>,
+}
+
+/// An "any of" requirement with several usable options, which the plan decided.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[cfg_attr(test, ts(export, export_to = "../../src/lib/generated/"))]
@@ -1144,11 +1159,42 @@ pub struct PlanChoice {
     pub node: EntityRef,
     pub group: usize,
     /// Researchable options.
-    pub options: Vec<EntityRef>,
+    pub options: Vec<PlanOption>,
     #[cfg_attr(test, ts(as = "EntityKey"))]
     pub chosen: String,
-    /// Chosen by the user (else the option with the cheapest missing chain).
+    /// Chosen by the user (else Auto's option).
     pub picked: bool,
+    /// The option with the lowest `estimate`, which the plan takes unless the user picks.
+    #[cfg_attr(test, ts(as = "EntityKey"))]
+    pub auto: String,
+}
+
+/// One option of a [`PlanChoice`].
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/lib/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct PlanOption {
+    pub entity: EntityRef,
+    /// Research points it was estimated to add when the choice was made: its missing research
+    /// that earlier goals and choices don't need already. A local estimate, blind to what later
+    /// goals and choices could share.
+    pub estimate: f64,
+    /// How the whole plan's remaining points change by picking it instead of the chosen option
+    /// (`None` for the chosen one, and if the plan can't take it).
+    pub change: Option<PlanChange>,
+}
+
+/// A change of the whole plan's remaining research points (negative: fewer).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/lib/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct PlanChange {
+    /// Global techs.
+    pub tech: f64,
+    /// Faction projects.
+    pub project: f64,
 }
 
 /// Outcome of `plan_unmark`.
@@ -1177,9 +1223,8 @@ pub struct PlanResult {
     #[cfg_attr(test, ts(as = "std::collections::HashMap<EntityKey, PlanStatus>"))]
     pub status: std::collections::BTreeMap<String, PlanStatus>,
     pub steps: Vec<PlanStep>,
-    /// Keys of the available steps, most unblocking first: what to research next.
-    #[cfg_attr(test, ts(as = "Vec<EntityKey>"))]
-    pub next: Vec<String>,
+    /// The available steps, most unblocking first, then in plan order: what to research next.
+    pub next: Vec<PlanNext>,
     pub choices: Vec<PlanChoice>,
     pub tech_cost: f64,
     pub project_cost: f64,
