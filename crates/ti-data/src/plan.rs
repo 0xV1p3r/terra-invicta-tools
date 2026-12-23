@@ -9,11 +9,15 @@
 //! nations (see `docs/research/game-semantics.md`); [`Status::Available`] only means the
 //! prerequisites are met.
 
+mod route;
+
+use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::dataset::EntityId;
 use crate::graph::ResearchGraph;
 use crate::view::View;
+use route::{Route, Router};
 
 /// Completed research of one campaign: entity → times completed (at least 1).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -68,15 +72,21 @@ pub enum Status {
     Unobtainable,
 }
 
-/// An OR-group the plan had to decide: none of its options is completed yet.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// An OR-group the plan had to decide: none of its options is completed yet and several could be.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Choice {
     pub node: EntityId,
     /// Index into [`ResearchGraph::requirements`] of `node`.
     pub group: usize,
     pub chosen: EntityId,
-    /// `chosen` comes from the caller's picks rather than the cheapest option.
+    /// `chosen` comes from the caller's picks rather than Auto.
     pub picked: bool,
+    /// The option Auto takes: the cheapest of `options` (the first of equally cheap ones).
+    pub auto: EntityId,
+    /// Usable options with the remaining cost each was estimated to add when the choice was made:
+    /// its missing research that earlier goals and choices had not selected yet. A local estimate:
+    /// it leaves out what later goals and choices could share.
+    pub options: Vec<(EntityId, f64)>,
 }
 
 /// Everything still to research for some goals, prerequisites first.
@@ -88,7 +98,7 @@ pub struct Plan {
     pub choices: Vec<Choice>,
     /// Goals that can never be researched in this scope (they and their chains are not in `steps`).
     pub unreachable: Vec<EntityId>,
-    /// Step → the steps it needs directly (one option per open group).
+    /// Step → the steps it needs directly (the chosen option of every open group).
     needs: HashMap<EntityId, Vec<EntityId>>,
 }
 
@@ -122,6 +132,23 @@ impl Plan {
             })
             .collect()
     }
+
+    /// The first step that needs `id` directly.
+    pub fn next_dependent(&self, id: EntityId) -> Option<EntityId> {
+        self.steps.iter().copied().find(|s| self.needs(*s).contains(&id))
+    }
+
+    /// `id` (a step) and the steps it needs, transitively, in research order.
+    fn chain(&self, id: EntityId) -> Vec<EntityId> {
+        let mut wanted = HashSet::from([id]);
+        // Steps come after what they need, so one pass from the back finds them all.
+        for s in self.steps.iter().rev() {
+            if wanted.contains(s) {
+                wanted.extend(self.needs(*s));
+            }
+        }
+        self.steps.iter().copied().filter(|s| wanted.contains(s)).collect()
+    }
 }
 
 /// Picks for OR-groups: `(node, group index)` → option to research.
@@ -132,14 +159,33 @@ pub struct Planner<'a, 'd> {
     view: &'a View<'d>,
     graph: &'a ResearchGraph,
     progress: &'a Progress,
+    /// Research speed (costs are divided by it) and points already put in.
+    speed: f64,
+    points: HashMap<EntityId, f64>,
+    router: OnceCell<Router<'a>>,
 }
 
 impl<'a, 'd> Planner<'a, 'd> {
+    /// At normal speed, with no points put in yet (see [`Planner::with_investment`]).
     pub fn new(view: &'a View<'d>, progress: &'a Progress) -> Self {
         Self {
             view,
             graph: view.research_graph(),
             progress,
+            speed: 1.0,
+            points: HashMap::new(),
+            router: OnceCell::new(),
+        }
+    }
+
+    /// With the campaign's research speed (see [`research_speed`](crate::research_speed)) and the
+    /// points put into unfinished research.
+    pub fn with_investment(self, speed: f64, points: HashMap<EntityId, f64>) -> Self {
+        Self {
+            speed,
+            points,
+            router: OnceCell::new(),
+            ..self
         }
     }
 
@@ -161,7 +207,7 @@ impl<'a, 'd> Planner<'a, 'd> {
 
     /// Cost of researching `id` once more: [`View::research_cost`] `× (1 + completions)` for repeatable
     /// projects and end-game techs (the latter repeat per category, one tech each), else `researchCost`.
-    /// Campaign speed settings are not applied.
+    /// Campaign speed is not applied, see [`Planner::remaining`].
     pub fn cost(&self, id: EntityId) -> f64 {
         let base = self.view.research_cost(id);
         if self.view.repeats(id) {
@@ -171,14 +217,24 @@ impl<'a, 'd> Planner<'a, 'd> {
         }
     }
 
+    /// Points `id` still needs: [`Planner::cost`] at the campaign's speed minus the points put in,
+    /// at least 0. What plans compare options by and add up.
+    pub fn remaining(&self, id: EntityId) -> f64 {
+        (self.cost(id) / self.speed - self.points.get(&id).copied().unwrap_or(0.0)).max(0.0)
+    }
+
     /// What is still missing for `goals`. Open OR-groups take the option in `picks` when it is
-    /// usable, else the one with the cheapest missing chain.
+    /// usable, else the one estimated to add the least [remaining](Planner::remaining) cost to
+    /// what is planned already (see [`Choice::options`]).
     pub fn plan(&self, goals: &[EntityId], picks: &Picks) -> Plan {
+        let router = self
+            .router
+            .get_or_init(|| Router::new(self.graph, |id| self.progress.is_done(id), |id| self.remaining(id)));
+        let mut route = Route::new(router, picks);
         let mut plan = Plan::default();
-        let mut placed = HashSet::new();
-        let mut estimates = HashMap::new();
+        let mut seen = HashSet::new();
         for &goal in goals {
-            if !self.graph.contains(goal) || self.progress.is_done(goal) || placed.contains(&goal) {
+            if !self.graph.contains(goal) || self.progress.is_done(goal) {
                 continue;
             }
             if !self.graph.is_obtainable(goal) {
@@ -187,102 +243,45 @@ impl<'a, 'd> Planner<'a, 'd> {
                 }
                 continue;
             }
-            self.place(goal, picks, &mut plan, &mut placed, &mut estimates);
+            route.add_goal(goal);
+            Self::place(goal, &mut route, &mut plan, &mut seen);
         }
         plan
     }
 
-    /// Post-order DFS (iterative): a node is placed after the options chosen for its open groups.
-    fn place(&self, root: EntityId, picks: &Picks, plan: &mut Plan, placed: &mut HashSet<EntityId>, estimates: &mut HashMap<EntityId, f64>) {
-        let mut on_path = HashSet::from([root]);
-        // (node, its chosen prereqs, next index into them)
-        let first = self.open_needs(root, picks, plan, estimates);
-        let mut stack = vec![(root, first, 0usize)];
-        while let Some(top) = stack.last_mut() {
-            if let Some(&next) = top.1.get(top.2) {
-                top.2 += 1;
-                // Valid data has no cycles; a cyclic edge is skipped rather than followed forever.
-                if placed.contains(&next) || !on_path.insert(next) {
-                    continue;
-                }
-                let needs = self.open_needs(next, picks, plan, estimates);
-                stack.push((next, needs, 0));
-            } else {
-                let (node, needs, _) = stack.pop().expect("nonempty stack");
-                on_path.remove(&node);
-                placed.insert(node);
-                plan.steps.push(node);
-                plan.needs.insert(node, needs);
+    /// Post-order DFS (iterative) along the route: a node is placed after what it needs.
+    fn place(root: EntityId, route: &mut Route<'_, '_>, plan: &mut Plan, seen: &mut HashSet<EntityId>) {
+        // (node, next index into its needs)
+        let mut stack = Vec::new();
+        let mut visit = |id: EntityId, plan: &mut Plan, stack: &mut Vec<(EntityId, usize)>| {
+            if seen.insert(id) {
+                plan.needs.insert(id, route.needs(id));
+                plan.choices.extend(route.take_choices(id));
+                stack.push((id, 0));
             }
-        }
-    }
-
-    /// The option to research for each requirement group of `id` that has no completed option.
-    fn open_needs(&self, id: EntityId, picks: &Picks, plan: &mut Plan, estimates: &mut HashMap<EntityId, f64>) -> Vec<EntityId> {
-        let mut needs = Vec::new();
-        for (group, g) in self.graph.requirements(id).iter().enumerate() {
-            if g.options.iter().any(|o| self.progress.is_done(*o)) {
-                continue;
-            }
-            let usable: Vec<EntityId> = g.options.iter().copied().filter(|o| self.graph.is_obtainable(*o)).collect();
-            let picked = picks.get(&(id, group)).copied().filter(|p| usable.contains(p));
-            let chosen = picked.or_else(|| {
-                usable
-                    .iter()
-                    .copied()
-                    .min_by(|a, b| self.estimate(*a, estimates).total_cmp(&self.estimate(*b, estimates)))
-            });
-            // `id` is obtainable, so every group has a usable option.
-            let Some(chosen) = chosen else { continue };
-            if g.options.len() > 1 {
-                plan.choices.push(Choice {
-                    node: id,
-                    group,
-                    chosen,
-                    picked: picked.is_some(),
-                });
-            }
-            if !needs.contains(&chosen) {
-                needs.push(chosen);
-            }
-        }
-        needs
-    }
-
-    /// Rough missing cost of `id` with the cheapest option per open group (shared ancestors
-    /// count once per path); only used to compare options.
-    fn estimate(&self, id: EntityId, memo: &mut HashMap<EntityId, f64>) -> f64 {
-        if let Some(v) = memo.get(&id) {
-            return *v;
-        }
-        // Guards cycles: a node on the current path counts as unreachable.
-        memo.insert(id, f64::INFINITY);
-        let value = if self.progress.is_done(id) {
-            0.0
-        } else {
-            let mut total = self.cost(id);
-            for g in self.graph.requirements(id) {
-                if g.options.iter().any(|o| self.progress.is_done(*o)) {
-                    continue;
-                }
-                let best = g
-                    .options
-                    .iter()
-                    .filter(|o| self.graph.is_obtainable(**o))
-                    .map(|o| self.estimate(*o, memo))
-                    .fold(f64::INFINITY, f64::min);
-                total += best;
-            }
-            total
         };
-        memo.insert(id, value);
-        value
+        visit(root, plan, &mut stack);
+        while let Some((id, next)) = stack.last_mut() {
+            if let Some(&need) = plan.needs[id].get(*next) {
+                *next += 1;
+                visit(need, plan, &mut stack);
+            } else {
+                plan.steps.push(*id);
+                stack.pop();
+            }
+        }
     }
 
     /// Everything to mark completed when `id` is marked "researched up to here": `id` plus the
-    /// steps of its plan (empty if `id` is already done or can never be researched).
-    pub fn up_to(&self, id: EntityId, picks: &Picks) -> Vec<EntityId> {
-        self.plan(&[id], picks).steps
+    /// steps it needs (empty if `id` is already done or can never be researched). They follow the
+    /// plan for `goals`, so marking a step marks the route shown; other research is routed as a
+    /// last goal.
+    pub fn up_to(&self, id: EntityId, goals: &[EntityId], picks: &Picks) -> Vec<EntityId> {
+        let mut plan = self.plan(goals, picks);
+        if !plan.steps.contains(&id) {
+            plan = self.plan(&[goals, &[id]].concat(), picks);
+        }
+        if plan.steps.contains(&id) { plan.chain(id) } else { Vec::new() }
     }
 
     /// Completed research that would lose a requirement if `id` were not completed
@@ -312,7 +311,7 @@ mod tests {
     use super::*;
     use crate::model;
     use crate::scenario::META;
-    use crate::test_support::{dataset, id};
+    use crate::test_support::{dataset, id, planning};
     use crate::view::Scope;
 
     fn tech(name: &str, cost: f64, prereqs: &[&str]) -> Value {
@@ -385,22 +384,30 @@ mod tests {
         let p = Planner::new(&view, &progress);
         let plan = p.plan(&[t("G")], &Picks::new());
         assert_eq!(plan.steps, vec![t("Base"), t("Q"), t("R"), t("G")]);
-        assert_eq!(
-            plan.choices,
-            vec![Choice {
-                node: t("G"),
-                group: 0,
-                chosen: t("Q"),
-                picked: false
-            }]
-        );
+        let choice = Choice {
+            node: t("G"),
+            group: 0,
+            chosen: t("Q"),
+            picked: false,
+            auto: t("Q"),
+            // R needs Base anyway, so neither option is charged for it
+            options: vec![(t("P"), 1010.0), (t("Q"), 50.0)],
+        };
+        assert_eq!(plan.choices, vec![choice.clone()]);
         assert_eq!(plan.unblocks(), vec![3, 1, 1, 0]);
+        assert_eq!(plan.next_dependent(t("Base")), Some(t("Q")));
+        assert_eq!(plan.next_dependent(t("G")), None);
 
         // a pick overrides the estimate
         let picks = Picks::from([((t("G"), 0), t("P"))]);
         let plan = p.plan(&[t("G")], &picks);
         assert_eq!(plan.steps, vec![t("Base"), t("Big"), t("P"), t("R"), t("G")]);
-        assert!(plan.choices[0].picked);
+        let picked = Choice {
+            chosen: t("P"),
+            picked: true,
+            ..choice
+        };
+        assert_eq!(plan.choices, [picked]);
 
         // completed options close the group; completed steps are skipped
         let progress = done(&[t("Base"), t("P")]);
@@ -467,7 +474,7 @@ mod tests {
         let t = |n| id(&ds, model::TECH, n);
         let progress = Progress::new();
         let p = Planner::new(&view, &progress);
-        assert_eq!(p.up_to(t("D"), &Picks::new()), vec![t("A"), t("C"), t("D")]);
+        assert_eq!(p.up_to(t("D"), &[], &Picks::new()), vec![t("A"), t("C"), t("D")]);
 
         // C keeps B as its other option, so only E loses its requirement
         let progress = done(&[t("A"), t("B"), t("C"), t("D"), t("E")]);
@@ -476,7 +483,7 @@ mod tests {
         let progress = done(&[t("A"), t("C"), t("D"), t("E")]);
         let p = Planner::new(&view, &progress);
         assert_eq!(p.dependents_lost(t("A")), BTreeSet::from([t("C"), t("D"), t("E")]));
-        assert!(p.up_to(t("D"), &Picks::new()).is_empty());
+        assert!(p.up_to(t("D"), &[], &Picks::new()).is_empty());
     }
 
     /// A cyclic edge is never followed forever, whether Auto or a pick leads into it.
@@ -500,7 +507,9 @@ mod tests {
             assert_eq!(plan.steps.last(), Some(&t(goal)));
             assert!(plan.steps.contains(&t("W")));
         }
-        assert!(p.plan(&[t("U")], &Picks::from([((t("U"), 0), t("V"))])).steps.contains(&t("U")));
+        // the pick would make U need itself, so it can't be used
+        let plan = p.plan(&[t("U")], &Picks::from([((t("U"), 0), t("V"))]));
+        assert_eq!(plan.steps, [t("W"), t("U")]);
     }
 
     #[test]
@@ -526,5 +535,148 @@ mod tests {
         assert!(!plan.choices[0].picked);
         let plan = p.plan(&[t("H")], &Picks::from([((t("H"), 0), t("Stuck"))]));
         assert_eq!(plan.steps, [t("P"), t("Q"), t("H")]);
+    }
+
+    fn keys(ds: &crate::Dataset, ids: &[EntityId]) -> Vec<String> {
+        ids.iter().map(|&i| ds.entity(i).key()).collect()
+    }
+
+    /// A planner query on the [`planning`] graph with Base completed.
+    fn on_planning(points: &[(&str, f64)], speed: f64, f: impl Fn(&crate::Dataset, &Planner<'_, '_>, &dyn Fn(&str) -> EntityId)) {
+        let ds = planning::dataset();
+        let find = |key: &str| {
+            let (template, name) = key.split_once(':').unwrap();
+            id(&ds, template, name)
+        };
+        let view = ds.overview();
+        let progress = done(&[find(planning::BASE)]);
+        let points = points.iter().map(|&(key, p)| (find(key), p)).collect();
+        f(&ds, &Planner::new(&view, &progress).with_investment(speed, points), &find);
+    }
+
+    #[test]
+    fn auto_compares_what_is_left_to_pay() {
+        use planning::{A, B, G};
+        on_planning(&[(B, 7500.0)], 1.0, |ds, p, id| {
+            let total = |plan: &Plan| plan.steps.iter().map(|&s| p.remaining(s)).sum::<f64>();
+            let auto = p.plan(&[id(G)], &Picks::new());
+            assert_eq!(keys(ds, &auto.steps), [B, G]);
+            assert_eq!(auto.choices[0].options, [(id(A), 5000.0), (id(B), 500.0)]);
+            assert_eq!(total(&auto), 1500.0);
+            let picked = p.plan(&[id(G)], &Picks::from([((id(G), 0), id(A))]));
+            assert_eq!(keys(ds, &picked.steps), [A, G]);
+            assert_eq!(total(&picked) - total(&auto), 4500.0);
+            // Auto's option and the estimates don't depend on the pick
+            assert_eq!((picked.choices[0].auto, &picked.choices[0].options), (id(B), &auto.choices[0].options));
+        });
+        // the listed option wins a tie
+        on_planning(&[(B, 3000.0)], 1.0, |ds, p, id| {
+            assert_eq!(keys(ds, &p.plan(&[id(G)], &Picks::new()).steps), [A, G]);
+        });
+    }
+
+    #[test]
+    fn remaining_cost_is_scaled_once_and_never_negative() {
+        use planning::NEEDS_X;
+        on_planning(&[(NEEDS_X, 200.0)], 2.0, |_, p, id| assert_eq!(p.remaining(id(NEEDS_X)), 300.0));
+        on_planning(&[(NEEDS_X, 501.0)], 2.0, |_, p, id| assert_eq!(p.remaining(id(NEEDS_X)), 0.0));
+    }
+
+    #[test]
+    fn options_share_research_of_earlier_goals() {
+        use planning::{C, C_OR_D, D, NEEDS_X, X};
+        on_planning(&[], 1.0, |ds, p, id| {
+            let plan = p.plan(&[id(NEEDS_X), id(C_OR_D)], &Picks::new());
+            assert_eq!(keys(ds, &plan.steps), [X, NEEDS_X, D, C_OR_D]);
+            assert_eq!(plan.choices[0].options, [(id(C), 2000.0), (id(D), 500.0)]);
+            // marking a step marks the plan's route to it, not the one it would take alone
+            let up_to = |goals: &[EntityId]| keys(ds, &p.up_to(id(C_OR_D), goals, &Picks::new()));
+            assert_eq!(up_to(&[id(NEEDS_X), id(C_OR_D)]), [X, D, C_OR_D]);
+            assert_eq!(up_to(&[id(NEEDS_X)]), [X, D, C_OR_D]);
+            assert_eq!(up_to(&[]), [C, C_OR_D]);
+
+            // without the goal, or with it planned later, D would have to pay for X
+            let plan = p.plan(&[id(C_OR_D)], &Picks::new());
+            assert_eq!(keys(ds, &plan.steps), [C, C_OR_D]);
+            assert_eq!(plan.choices[0].options, [(id(C), 2000.0), (id(D), 4500.0)]);
+            let plan = p.plan(&[id(C_OR_D), id(NEEDS_X)], &Picks::new());
+            assert_eq!(keys(ds, &plan.steps), [C, C_OR_D, X, NEEDS_X]);
+        });
+    }
+
+    #[test]
+    fn a_shared_prerequisite_within_an_option_counts_once() {
+        use planning::{JOIN, LEFT, RIGHT, SHARED, SOLO, SOLO_OR_JOIN};
+        on_planning(&[], 1.0, |ds, p, id| {
+            let plan = p.plan(&[id(SOLO_OR_JOIN)], &Picks::new());
+            assert_eq!(plan.choices[0].options, [(id(SOLO), 800.0), (id(JOIN), 600.0)]);
+            assert_eq!(keys(ds, &plan.steps), [SHARED, LEFT, RIGHT, JOIN, SOLO_OR_JOIN]);
+        });
+    }
+
+    fn any(name: &str, cost: f64, first: &str, second: &str) -> Value {
+        json!({"dataName": name, "researchCost": cost, "prereqs": [first], "altPrereq0": second})
+    }
+
+    #[test]
+    fn estimates_follow_nested_picks_and_shared_nested_options() {
+        // Top needs N or Big; N needs (Cheap or Dear) and Extra, and Dear needs only Extra.
+        let mut n = any("N", 10.0, "Cheap", "Dear");
+        n["prereqs"] = json!(["Cheap", "Extra"]);
+        let ds = ds_with(
+            vec![
+                tech("Cheap", 50.0, &[]),
+                tech("Extra", 100.0, &[]),
+                tech("Dear", 20.0, &["Extra"]),
+                n,
+                tech("Big", 150.0, &[]),
+                any("Top", 1.0, "N", "Big"),
+            ],
+            vec![],
+        );
+        let view = ds.overview();
+        let t = |n| id(&ds, model::TECH, n);
+        let progress = Progress::new();
+        let p = Planner::new(&view, &progress);
+        // Extra is needed by N anyway, so Dear adds 20: 10 + 100 + 20
+        let plan = p.plan(&[t("Top")], &Picks::new());
+        assert_eq!(plan.choices[0].options, [(t("N"), 130.0), (t("Big"), 150.0)]);
+        assert_eq!(plan.steps, [t("Extra"), t("Dear"), t("N"), t("Top")]);
+        // choices are listed from the goal down
+        assert_eq!(plan.choices.iter().map(|c| c.node).collect::<Vec<_>>(), [t("Top"), t("N")]);
+        // a nested pick makes N dearer than Big: 10 + 100 + 50
+        let plan = p.plan(&[t("Top")], &Picks::from([((t("N"), 0), t("Cheap"))]));
+        assert_eq!(plan.choices[0].options, [(t("N"), 160.0), (t("Big"), 150.0)]);
+        assert_eq!(plan.steps, [t("Big"), t("Top")]);
+    }
+
+    /// Chains far longer than the stack is deep, and a ladder whose routes double on every rung.
+    #[test]
+    fn deep_and_repeatedly_joined_graphs_are_planned() {
+        let mut techs = vec![tech("L0", 1.0, &[])];
+        for i in 1..10_000 {
+            techs.push(tech(&format!("L{i}"), 1.0, &[&format!("L{}", i - 1)]));
+        }
+        techs.push(tech("J0", 1.0, &[]));
+        const RUNGS: usize = 150;
+        for i in 1..=RUNGS {
+            let below = format!("J{}", i - 1);
+            techs.push(tech(&format!("P{i}"), 3.0, &[&below]));
+            techs.push(tech(&format!("Q{i}"), 2.0, &[&below]));
+            techs.push(any(&format!("J{i}"), 1.0, &format!("P{i}"), &format!("Q{i}")));
+        }
+        let ds = ds_with(techs, vec![]);
+        let view = ds.overview();
+        let t = |n: &str| id(&ds, model::TECH, n);
+        let progress = Progress::new();
+        let p = Planner::new(&view, &progress);
+        assert_eq!(p.plan(&[t("L9999")], &Picks::new()).steps.len(), 10_000);
+        let plan = p.plan(&[t(&format!("J{RUNGS}"))], &Picks::new());
+        assert_eq!(plan.steps.len(), 1 + 2 * RUNGS);
+        assert_eq!(plan.choices.len(), RUNGS);
+        assert!(plan.choices.iter().all(|c| c.chosen == c.options[1].0));
+        // the whole ladder below, once: 3 or 2, then 3 per rung and J0
+        let below = 3.0 * (RUNGS - 1) as f64 + 1.0;
+        assert_eq!(plan.choices[0].options.iter().map(|o| o.1).collect::<Vec<_>>(), [below + 3.0, below + 2.0]);
     }
 }

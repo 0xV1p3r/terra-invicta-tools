@@ -166,10 +166,7 @@ pub mod planning {
                         any("SoloOrJoin", "Solo", "Join"),
                     ],
                 ),
-                (
-                    model::PROJECT,
-                    vec![r("Lab", 600.0, &["Base"]), r("Ship", 1000.0, &["Lab"]), repeat],
-                ),
+                (model::PROJECT, vec![r("Lab", 600.0, &["Base"]), r("Ship", 1000.0, &["Lab"]), repeat]),
                 (model::FACTION, vec![json!({"dataName": FACTION})]),
             ],
             Value::Object(Default::default()),

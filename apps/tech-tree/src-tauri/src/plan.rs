@@ -30,8 +30,10 @@ struct Resolved {
     progress: Progress,
     goals: Vec<EntityId>,
     picks: Picks,
-    /// From an imported save: points put in (and whether being researched) by research.
-    points: HashMap<EntityId, (f64, bool)>,
+    /// From an imported save: points put in by research.
+    points: HashMap<EntityId, f64>,
+    /// From an imported save: being researched.
+    active: HashSet<EntityId>,
     /// From an imported save: the projects it has unlocked.
     unlocked: Option<HashSet<EntityId>>,
     research_speed: f64,
@@ -62,15 +64,9 @@ impl<'d> CampaignPlan<'d> {
         }
     }
 
+    /// Plans at the campaign's research speed, less the points the imported save put in.
     fn planner(&self) -> Planner<'_, 'd> {
-        Planner::new(&self.view, &self.state.progress)
-    }
-
-    /// Research points `id` still needs: its next completion's cost at the campaign's research
-    /// speed, minus the points the imported save put in.
-    fn remaining_cost(&self, planner: &Planner<'_, 'd>, id: EntityId) -> f64 {
-        let points = self.state.points.get(&id).map_or(0.0, |p| p.0);
-        (planner.cost(id) / self.state.research_speed - points).max(0.0)
+        Planner::new(&self.view, &self.state.progress).with_investment(self.state.research_speed, self.state.points.clone())
     }
 
     /// The planner's status, with projects the imported save has not unlocked set apart.
@@ -98,8 +94,7 @@ impl<'d> CampaignPlan<'d> {
             .steps
             .iter()
             .map(|&id| {
-                let (progress, active) = r.points.get(&id).copied().unwrap_or((0.0, false));
-                let cost = self.remaining_cost(&planner, id);
+                let cost = planner.remaining(id);
                 if view.kind(id) == model::Kind::Tech {
                     tech_cost += cost;
                 } else {
@@ -108,8 +103,8 @@ impl<'d> CampaignPlan<'d> {
                 PlanStep {
                     entity: entity_ref(view, texts, id, spoilers),
                     cost,
-                    progress,
-                    active,
+                    progress: r.points.get(&id).copied().unwrap_or(0.0),
+                    active: r.active.contains(&id),
                 }
             })
             .collect();
@@ -151,8 +146,9 @@ impl<'d> CampaignPlan<'d> {
     }
 
     /// The plan's path as a tree of its own: the research still needed for the goals (the plan's
-    /// steps) and the requirements between them, laid out left to right. `total_cost` is the
-    /// plan's remaining cost, as in [`CampaignPlan::result`].
+    /// steps) and the requirements they are planned to meet (not options the plan passed over, even
+    /// if they are steps for another reason), laid out left to right. `total_cost` is the plan's
+    /// remaining cost, as in [`CampaignPlan::result`].
     pub fn graph(&self, merge_edges: bool) -> TreeGraph {
         let planner = self.planner();
         let plan = planner.plan(&self.state.goals, &self.state.picks);
@@ -163,11 +159,11 @@ impl<'d> CampaignPlan<'d> {
             .full()
             .edges
             .into_iter()
-            .filter(|e| nodes.contains(&e.from) && nodes.contains(&e.to))
+            .filter(|e| plan.needs(e.to).contains(&e.from))
             .collect();
         let layout = GraphLayout { bands: false, merge_edges };
         let mut tree = build_graph(&self.view, &self.texts, &nodes, &edges, None, layout, false);
-        tree.total_cost = plan.steps.iter().map(|&id| self.remaining_cost(&planner, id)).sum();
+        tree.total_cost = plan.steps.iter().map(|&id| planner.remaining(id)).sum();
         tree
     }
 
@@ -175,12 +171,13 @@ impl<'d> CampaignPlan<'d> {
         research(&self.view, key).ok_or_else(|| CmdError::msg(format!("{key} is not research of this campaign")))
     }
 
-    /// Keys to mark completed for "researched up to here": `key` and what it still needs (`key` last).
+    /// Keys to mark completed for "researched up to here": `key` and what it still needs (`key`
+    /// last), by the route the plan takes.
     pub fn up_to(&self, key: &str) -> CmdResult<Vec<String>> {
         let id = self.id(key)?;
         Ok(self
             .planner()
-            .up_to(id, &self.state.picks)
+            .up_to(id, &self.state.goals, &self.state.picks)
             .into_iter()
             .map(|id| refs::key(&self.view, id))
             .collect())
@@ -277,11 +274,15 @@ fn resolve(view: &View<'_>, campaign: &Campaign) -> Resolved {
         }
     }
     let save = campaign.save.as_ref();
-    let points = save
-        .into_iter()
-        .flat_map(|s| &s.progress)
-        .filter_map(|p| Some((lookup(&p.key)?, (p.points, p.active))))
-        .collect();
+    let (mut points, mut active) = (HashMap::new(), HashSet::new());
+    for p in save.into_iter().flat_map(|s| &s.progress) {
+        if let Some(id) = lookup(&p.key) {
+            points.insert(id, p.points);
+            if p.active {
+                active.insert(id);
+            }
+        }
+    }
     // Unlocked projects the game data lacks are only noise: not reported.
     let unlocked = save.map(|s| s.available.iter().filter_map(|k| research(view, k)).collect());
     Resolved {
@@ -289,6 +290,7 @@ fn resolve(view: &View<'_>, campaign: &Campaign) -> Resolved {
         goals,
         picks,
         points,
+        active,
         unlocked,
         research_speed: ti_data::research_speed(save.map(|s| s.research_speed)),
         unknown,
@@ -298,8 +300,8 @@ fn resolve(view: &View<'_>, campaign: &Campaign) -> Resolved {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
-    use ti_data::Scope;
     use ti_data::SaveResearch;
+    use ti_data::Scope;
     use ti_data::scenario::META;
     use ti_data::test_support::{dataset, planning, scenario};
 
@@ -577,6 +579,58 @@ mod tests {
         let p = plan(&ds, &c);
         assert_eq!(p.result().status[planning::REPEAT], PlanStatus::Done);
         assert_eq!(p.planner().cost(p.id(planning::REPEAT).unwrap()), 30.0);
+    }
+
+    fn pick(node: &str, option: &str) -> PlanPick {
+        PlanPick {
+            node: node.into(),
+            group: 0,
+            option: option.into(),
+        }
+    }
+
+    /// Route, totals and path of a plan agree, and follow a pick and a newer save.
+    #[test]
+    fn picks_and_saves_change_the_whole_plan() {
+        use planning::{A, B, C, C_OR_D, D, G, NEEDS_X, X};
+        let ds = planning::dataset();
+        let route = |c: &Campaign| {
+            let p = plan(&ds, c);
+            let result = p.result();
+            let path = p.graph(true);
+            assert_eq!(path.total_cost, result.tech_cost + result.project_cost);
+            assert_eq!(path.nodes.len(), result.steps.len());
+            let edges: BTreeSet<(String, String)> = path.edges.into_iter().map(|e| (e.from, e.to)).collect();
+            let steps: Vec<String> = result.steps.into_iter().map(|s| s.entity.key).collect();
+            (steps, result.tech_cost, edges)
+        };
+        let edge = |from: &str, to: &str| (from.to_string(), to.to_string());
+        let mut c = imported(&ds, &planning::first_save(), &[G]);
+        let auto = route(&c);
+        assert_eq!(auto, (strings(&[B, G]), 1500.0, BTreeSet::from([edge(B, G)])));
+        c.picks = vec![pick(G, A)];
+        assert_eq!(route(&c), (strings(&[A, G]), 6000.0, BTreeSet::from([edge(A, G)])));
+        // B is a step of its own now, but G is still planned to follow A
+        c.goals.insert(0, B.into());
+        assert_eq!(route(&c), (strings(&[B, A, G]), 6500.0, BTreeSet::from([edge(A, G)])));
+        // resetting the pick and reopening the campaign reproduce the route
+        c.goals.remove(0);
+        c.picks.clear();
+        assert_eq!(route(&c), auto);
+        let reopened: Campaign = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(route(&reopened), auto);
+
+        // the second save has put more into A
+        let c = imported(&ds, &planning::second_save(), &[G]);
+        assert_eq!(route(&c), (strings(&[A, G]), 1100.0, BTreeSet::from([edge(A, G)])));
+
+        // D is only worth it while X is needed anyway; marking takes the route shown
+        let mut c = imported(&ds, &planning::first_save(), &[NEEDS_X, C_OR_D]);
+        assert_eq!(route(&c).0, [X, NEEDS_X, D, C_OR_D]);
+        assert_eq!(plan(&ds, &c).up_to(C_OR_D).unwrap(), [X, D, C_OR_D]);
+        c.goals.remove(0);
+        assert_eq!(route(&c).0, [C, C_OR_D]);
+        assert_eq!(plan(&ds, &c).up_to(C_OR_D).unwrap(), [C, C_OR_D]);
     }
 
     fn real_campaign(b: &Backend) -> Campaign {
