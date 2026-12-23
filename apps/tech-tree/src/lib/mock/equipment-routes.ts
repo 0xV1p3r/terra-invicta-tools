@@ -94,6 +94,18 @@ const STAGES: Stage[] = [
 				added: [LOGISTICS, RING],
 				planned: [SURVEY, LASER, TORCH],
 				estimates: EARLY
+			},
+			'torch + ring, torch, now laser': {
+				added: [LASER, LOGISTICS, RING],
+				removed: [PLASMA],
+				planned: [SURVEY, TORCH],
+				estimates: EARLY
+			},
+			'torch + ring, torch, now plasma': {
+				added: [PLASMA, LOGISTICS, RING],
+				removed: [LASER],
+				planned: [SURVEY, TORCH],
+				estimates: EARLY
 			}
 		}
 	},

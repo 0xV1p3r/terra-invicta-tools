@@ -185,7 +185,8 @@ it('scripts routes whose points add up', async () => {
 					// Asking for a goal again is scripted for a new campaign only, one goal at a time.
 					if (had.some((g) => targets.includes(g)) && (done.length || had[0] !== targets[0]))
 						continue;
-					if (had.includes(TORCH) && targets.includes(RING) && picks.length) continue;
+					// Torch's pick can only change with Torch among the targets.
+					if (had.includes(TORCH) && !targets.includes(TORCH) && picks.length) continue;
 					const p = await api.previewGoals('en', started(had, done), targets, { picks });
 					expect(p.change, JSON.stringify({ done, had, targets, picks })).toEqual({
 						tech: sum(p.added, 'tech') - sum(p.removed, 'tech'),
