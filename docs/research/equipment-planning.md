@@ -2,7 +2,7 @@
 
 Preparation for roadmap items 3.2–3.5 (equipment unlocks, drive comparison, then further categories).
 
-**Evidence.** Game build `1.0.53b` (Steam build 25216249): the locally extracted templates and English strings, this repository's code, and [game-semantics.md](game-semantics.md). The game code was not decompiled again for this document. Counts are raw base-layer records of this build, including disabled ones unless stated. Recheck them after a game update.
+**Evidence.** Game build `1.0.53b` (Steam build 25216249): the locally extracted templates and English strings, this repository's code, and [game-semantics.md](game-semantics.md). The typed tables in `ti_data::equipment` name the game members they follow. Where this document relies on those names it says **R**, because the game code was not decompiled again to check them. Counts are raw base-layer records of this build, including disabled ones unless stated. Recheck them after a game update.
 
 | Mark | Meaning |
 | --- | --- |
@@ -15,9 +15,30 @@ Preparation for roadmap items 3.2–3.5 (equipment unlocks, drive comparison, th
 1. The only field that says what unlocks a part or module is its own `requiredProjectName`. It points **from the item to the project**. Each item has at most one. Alternative routes exist only among the project's prerequisites.
 2. An empty result from `View::unlocked_by` does not mean "no research required". It is also empty when the project is locked to another faction or absent from the scenario.
 3. A missing `requiredProjectName` has three meanings: starting equipment, a defense whose unlock is modelled elsewhere, or a wreck that can't be built.
-4. Don't read `"req power"` with a plain number parser. 92 of 541 drives store it with thousands separators (`"1,440.000"`). Derive it instead (see [Drives](#drives)).
-5. Armor `XRayResistance` and `BaryonicResistance` are "points to halve damage". **Lower is better**, despite the name.
+4. Don't use `"req power"`. The game ignores it, it lists a demand for pulse drives that power themselves, and 92 of 541 drives store it with thousands separators (`"1,440.000"`). Derive it instead (see [Drives](#drives)).
+5. Armor `XRayResistance` and `BaryonicResistance` are "points to halve damage". **Lower is better**, despite the name. The other specialties are damage multipliers: 0.75 is a resistance of 25%, not 75%.
 6. `specificPower_*` changes direction with the category: lower is better for power plants (t/GW), higher is better for radiators (kW/kg).
+
+## Disputed claims
+
+Earlier notes and the typed tables disagreed on these points. Each was checked against the extracted records and strings.
+
+| Claim | Verdict | Evidence |
+| --- | --- | --- |
+| Pulse drives power themselves, although `"req power"` lists a demand | Accepted, R | The tables cite `TIDriveTemplate.selfPowered`. The data fits: `powerGen` is `Always` for exactly the chemical, nuclear salt water and pulse drives. The research leading to each of the 7 pulse drives includes no plant above 0.2 GW, while the strings ask for 1.9 to 1,440 GW. |
+| Drives marked `Any_General` are self-powered (codex) | **Rejected** | Too broad. 102 of the 163 records are electric drives with a real demand. Only the 61 chemical, salt water and pulse records are self-powered. |
+| Numbers in strings can be grouped | Accepted, V | 92 `"req power"` and 101 `thrustRating_GW` values contain commas. No other numeric field of the equipment templates is a string. |
+| Armor specialties multiply damage | Accepted, R | The tables cite `GetSpecialtyModifiers`. The strings only say "bonus resistance", and every listed value is 0.75, so the data can't tell 25% from 75%. |
+| Fewer halving points are better | Accepted, V | Tooltip: "Points to halve X-ray damage" |
+| One armor point is `80,000 / (heat × density)` cm thick (this document) | **Rejected** | Five times too thin. 400,000 reproduces both halving columns of all 12 records within rounding. |
+| Molten salt plants run solid and liquid core drives | Accepted, V | Both plant descriptions: "supports solid- or liquid-core drives". Not the reverse, and not gas core drives. |
+| Gun, magnetic and plasma damage is ½·m·v² | Accepted, V | Matches all 7 listed gun values and all 16 plasma values. The codex says the same of magnetic weapons, which list no damage. |
+| Missile damage is the warhead plus kinetic energy | Accepted in part | Kinetic damage is V for penetrators (codex). The formula at full delta-v and the 0.1 share for explosive warheads are R. |
+| Missile damage "varies", so show no number (this document) | **Rejected** | A reference value at full delta-v compares missiles fairly, if it is labelled that way. |
+| `requiredProjectName` names a project, never a tech | Accepted, R | game-semantics §6. Every value resolves to a project, and no name exists as both. |
+| An item without a project is buildable from the start | Accepted, R, with exceptions | See [Coverage](#coverage). |
+| `Calc` cooling depends on exhaust velocity (this document) | **Rejected** | It depends on propellant flow (R): open from 3 kg/s per thruster. |
+| A missing `salvo_shots` means one shot, and the cooldown runs between salvos | Accepted, R | The tables cite `TIShipWeaponTemplate.averageCooldown_s`. In the data, `salvo_shots` and `intraSalvoCooldown_s` always occur together. |
 
 ## Unlock relationships (3.2)
 
@@ -52,7 +73,12 @@ Every non-empty `requiredProjectName` in the 13 templates below resolves to a pr
 | Missile | 57 | 1 | `KraitMissilePod` |
 | Hab module | 156 | 18 | All `destroyed` and `noBuild` wrecks |
 
-"Starting equipment" is inferred from the missing field and the item's place as the lowest option (U). Whether another condition applies needs a check of the game's part-availability code.
+An item without a project is buildable from the start (R: `FactionCanBuild`, cited in `equipment/unlock.rs`). Exceptions:
+
+- Wrecks and other `noBuild` modules are never buildable.
+- Region and base defense lasers are assigned by the game, not chosen. The effects `Effect_*LaserDefenses` set their type and wavelength.
+- The alien faction can't build ship parts without a project.
+- Human factions can't build modules marked `alienModule`, and aliens can build only those.
 
 ### Resolving a route
 
@@ -60,12 +86,12 @@ Return a typed result, not an optional project:
 
 | Result | Condition |
 | --- | --- |
-| `NoResearch` | Item exists in the scenario, field missing or empty, and it isn't one of the exceptions below |
+| `Starting` | Item exists in the scenario, field missing or empty, and it isn't one of the exceptions above |
 | `Route` | Project exists in the scope and `ResearchGraph::is_obtainable` is true |
-| `Route` with choices | Same, and the missing chain contains an open alternative group. 77 of the 355 projects have `altPrereq0` directly in the base data; others inherit one from an ancestor. |
-| `Unavailable` | Project exists in the scenario but the faction can't get it, or it is not obtainable |
+| `Route` with `alternatives` | Same, and the chain contains an open alternative group. 77 of the 355 projects have `altPrereq0` directly in the base data; others inherit one from an ancestor. |
+| `Unavailable` | Project exists in the scenario but the faction can't get it, it is not obtainable, or it is handed out instead of researched. Also equipment of the other side (alien or human) |
 | `NotBuildable` | `noBuild` or `destroyed` |
-| `Unknown` | Field is set but no record resolves, or the item is a region or base defense laser without a project |
+| `Unknown` | Field is set but no record resolves, or the item is a region or base defense laser |
 
 To separate these cases, read the raw name from `view.record(id)`, look it up with `View::resolve_research` (ignores the faction), then check `View::contains`. `View::find_research` and `unlocked_by` apply the faction filter and lose the reason.
 
@@ -93,7 +119,7 @@ Research alone never proves something can be built. Show what is known and appli
 | State | Example |
 | --- | --- |
 | Value, including a known zero | Chemical drive required power = 0 GW |
-| Missing | `40mmNoseAutocannon` has no `damage_MJ` |
+| Missing | The drive class is unknown, so its required power is too |
 | Not applicable | `emittance_mrad` on a charged particle beam |
 
 Sort on the raw number. Missing and inapplicable sort last in both directions.
@@ -105,20 +131,20 @@ Sort on the raw number. Missing and inapplicable sort last in both directions.
 | Thrust | `thrust_N`, N | Higher | V. Already the total for the record's thruster count. **Don't multiply by `thrusters`.** |
 | Exhaust velocity | `EV_kps`, km/s | Higher | V. Same for the whole family. No conversion needed. |
 | Thrust power | `thrust_N × EV_kps / 2,000,000`, GW | Neutral | V. Matches `thrustRating_GW` within rounding. |
-| Required power | thrust power / `efficiency`, GW. Known 0 for `Chemical` and `NuclearSaltWater` | Neutral | V. Matches every non-zero `"req power"` above 0.05 GW within 1%. The zero is exactly those two classes. |
+| Required power | thrust power / `efficiency`, GW. Known 0 for `Chemical`, `NuclearSaltWater`, `Fission_Pulse` and `Fusion_Pulse` | Neutral | V for the formula: matches every non-zero `"req power"` above 0.05 GW within 1%. R for the zero of pulse drives, where the string differs. No record uses `Fusion_Pulse`. |
 | Efficiency | `efficiency`, fraction | Higher | V (codex) |
 | Combat thrust | `thrustCap`, multiplier | Higher | V (codex). May cost exhaust velocity, depending on game settings. |
 | Drive mass | `flatMass_tons + thrust power × specificPower_kgMW`, t | Lower | R. kg/MW equals t/GW. No drive has both fields non-zero. |
-| Cooling | `cooling`: Open, Closed, Calc | Neutral | V for Open and Closed. The `Calc` threshold is U. |
+| Cooling | `cooling`: Open, Closed, Calc | Neutral | V for Open and Closed. R for `Calc`: open from 3 kg/s of propellant per thruster, `thrust_N / thrusters / (EV_kps × 1000)`. All pulse drives in this build list Open. |
 | Propellant | `propellant` enum, plus `perTankPropellantMaterials` shares | Neutral | V |
 
 - **Row basis.** 89 families have x1–x6 variants and 7 pulse drives have only x1. Thrust, required power and flat mass scale with the count. Exhaust velocity, efficiency, `thrustCap`, class, propellant and project don't. Use one row per family, compare at the same thruster count, and show the count. Suggested stable key: the `x1` record.
-- **`"req power"` and `thrustRating_GW` are strings the game ignores** (game-semantics §6). Use them as test oracles, after removing commas.
+- **`"req power"` and `thrustRating_GW` are strings the game ignores** (game-semantics §6). Use them as test oracles, after removing commas, but not `"req power"` for pulse drives.
 - **Names mislead.** `thrustRating_GW` is a power in GW. The in-game "Rating" next to thrust is a different logarithmic helper value.
 - **Mass of 0 means "no separate drive mass"** (456 records have both mass fields at 0). The mass sits in the power plant. Label it that way, or the column will make those drives look free.
-- **`Any_General` does not mean self-powered.** The codex text suggests it, but 109 of the 163 such records need power, including electric and pulse drives. Base "needs no power" on the class above. `powerGen: Always` also fails as a test, because pulse drives have it and still need power.
+- **`Any_General` does not mean self-powered.** The codex text suggests it, but 102 of the 163 such records are electric drives that need power. Base "needs no power" on the class above. `powerGen: Always` marks the same drives in this build, but it describes backup power for the ship, so don't rely on it.
 
-**Power plant match:** `requiredPowerPlant` equals `powerPlantClass`, or is `Any_General`, and `maxOutput_GW` covers the required power at the chosen thruster count. `Fuel_Cell` and `Molten_Salt_Core_Fission` plants match no drive by name, so they only serve `Any_General`. The codex says "most" plants work with such drives, so exceptions are U.
+**Power plant match:** `requiredPowerPlant` equals `powerPlantClass`, or is `Any_General`, and `maxOutput_GW` covers the required power at the chosen thruster count. `Molten_Salt_Core_Fission` plants also run `Solid_Core_Fission` and `Liquid_Core_Fission` drives (V). `Fuel_Cell` plants match no drive by name, so they only serve `Any_General`. `Any_Magnetic_Confinement_Fusion` accepts mirrored, toroid and hybrid plants (R), but no drive in this build asks for it. The codex says "most" plants work with self-powered drives. The tables accept all of them (R).
 
 ### Power plants
 
@@ -166,10 +192,10 @@ One armor point absorbs 20 MJ at a single location (V, codex).
 | Column | Source | Better | Evidence |
 | --- | --- | --- | --- |
 | Mass per absorbed energy | `1 / heatofVaporization_MJkg`, kg/MJ | Lower | Derived. Mass per point is proportional to it. |
-| Thickness per point | `80,000 / (heatofVaporization_MJkg × density_kgm3)`, cm | Lower | V. Implies a 50 cm² spot; reproduces both columns below for all 12 records within about 1%. |
+| Thickness per point | `400,000 / (heatofVaporization_MJkg × density_kgm3)`, cm | Lower | V. This is 20 MJ on a 50 cm² spot. It reproduces both columns below for all 12 records within rounding. |
 | Points to halve X-ray damage | `specialties[XRayResistance]` | **Lower** | V (tooltip). Equals `xRayHalfValue_cm` / thickness per point. |
 | Points to halve baryonic damage | `specialties[BaryonicResistance]` | **Lower** | V. Equals `baryonicHalfValue_cm` / thickness per point. |
-| Chipping, kinetic, laser resistance | other `specialties[]`, fraction | Higher | V. The `…Vulnerability` forms are lower-is-better; none occur in this build. |
+| Chipping, kinetic, laser resistance | `1 − specialties[…]`, fraction | Higher | R. The listed value multiplies the damage. The strings also have `…Vulnerability` forms (lower is better), but no record uses them, so their scale is U. |
 
 - A specialty named `None` with value 0 is a placeholder. Skip it.
 - An absent resistance is a known zero bonus, not missing data.
@@ -181,19 +207,19 @@ There is no single damage field, so don't make a shared "Damage" column without 
 
 | Class | Damage source | Notes |
 | --- | --- | --- |
-| Gun | `damage_MJ` | V: equals ½·m·v² from `warheadMass_kg` and `muzzleVelocity_kps`. `40mmNoseAutocannon` lacks it. |
-| Magnetic | None. Derive ½·m·v² (kg × km²/s² = MJ) | Same physics as guns. That the game computes it this way is U. |
+| Gun | `damage_MJ` | V: equals ½·m·v² from `warheadMass_kg` and `muzzleVelocity_kps`. `40mmNoseAutocannon` lacks it, so derive the value for all guns. |
+| Magnetic | None. Derive ½·m·v² (kg × km²/s² = MJ) | V: the codex bases the damage of all gun-type weapons, magnetic ones included, on kinetic energy at impact. The derived value is for muzzle velocity against a target at rest. |
 | Plasma | `expectedDamage_MJ` | V: equals ½·m·v². `ammoMass_kg` is 0. `chargingEnergy_GJ` is an energy cost, not damage. |
 | Laser | `shotPower_MJ` at the source | **An energy despite the name.** Damage at range depends on wavelength, mirror, beam quality and jitter. |
 | Particle | `shotPower_MJ` at the source | Split by `heatFraction`, `xRayFraction`, `baryonFraction`. These are multipliers: they sum to 3 for five weapons, so don't show them as shares. |
-| Missile | `flatDamage_MJ` where present | Missing for `Penetrator` and `Fragmentation` (31 of 57). Their damage depends on impact and must read "varies", not 0. |
+| Missile | `flatDamage_MJ` plus a share of ½·m·`deltaV_kps`² | R. The share is 1 for `Penetrator` and `Fragmentation` (31 of 57, no `flatDamage_MJ`), 0.1 for `Explosive`, and 0 for nuclear and antimatter warheads. Label it as a reference at full delta-v: the real impact speed varies. |
 
 - **Common columns that work:** class (from the template, not a field), `mount`, attack and defense modes, `targetingRange_km` (higher), `cooldown_s` (lower), `baseWeaponMass_tons` (lower), `crew`. Compare within a class and mount.
 - **Attack and defense** are independent flags. 162 of 309 records have both.
-- **Salvos:** missing `salvo_shots` appears to mean one shot (U). Whether `cooldown_s` starts after the first or last shot is U, so don't compute shots per minute or DPS yet.
+- **Salvos:** missing `salvo_shots` means one shot, and the average time per shot is `(cooldown_s + intraSalvoCooldown_s × (shots − 1)) / shots` (R). The game's "launch missile salvo" order is something else: it fires 25% of the magazine (V, string). Don't derive DPS, because hits, chipping and range aren't modelled.
 - **Beams:** lower is better for `beam_quality` (M²), `jitter_Rad` and `emittance_mrad`. Neutral particle beams have only `emittance_mrad`, charged ones only `doublingRange_km` (higher).
 - **Missiles:** `deltaV_kps` and `acceleration_g` match the rocket equation and `Rocket Thrust` / `ammoMass_kg` for all 57 (V). `ammoMass_kg` is the whole missile: warhead + fuel + system. The thrust key contains a space.
-- `flatChipping` is shown as a fraction and assumed higher-is-better by `stats.rs` (R).
+- `flatChipping` is the share of the damage that wears armor down instead of being absorbed by it (V, codex). It is a trade-off, so it has no better direction.
 - **Default filter:** hide `RegionDefense` and `T1`–`T3BaseDefense` lasers from ship weapons. They have no mass, and the human ones have no efficiency or project.
 
 ### Hab modules
@@ -237,36 +263,43 @@ Express these as **synthetic** fixtures in CI. The named records are for data-de
 | Shared project | `Project_Warships` | Goal added once; the other unlocked items are listed |
 | Two families, one project | `Project_Liquid-FuelRockets` | Second family reads "already in plan" |
 | Already completed | `Project_Solid-FuelSpaceRockets`, completed at the modern start | 0 RP left, marked complete, not "no research" |
-| No research | `SteelArmor`, `AluminumFin` | `NoResearch`, no goal button |
-| Unknown | `T1BaseIRLaser` | `Unknown`, never `NoResearch` |
+| No research | `SteelArmor`, `AluminumFin` | `Starting`, no goal button |
+| Unknown | `T1BaseIRLaser` | `Unknown`, never `Starting` |
 | Not buildable | `DestroyedModule11` | `NotBuildable`, hidden by default |
-| Other faction | `DeepSpaceTelescope`, faction other than `EscapeCouncil` | `Unavailable`, never `NoResearch` |
+| Other faction | `DeepSpaceTelescope`, faction other than `EscapeCouncil` | `Unavailable`, never `Starting` |
 | Disabled | `Resistojetx1` | Absent from the catalog |
 | Hidden | `DiamondoidSpike` | Hidden with spoilers off, in rows, counts and filters |
 | Scenario cost | `Project_RailCannonMk1`, modern and 2003 | Different RP |
-| Large number | `AdvancedOrionDrivex1` | 1,440 GW required, not missing |
+| Large number | `HelionNovaTorchx1` | 3,180 GW required, not missing |
+| Self-powered pulse drive | `AdvancedOrionDrivex1` | 0 GW required, although the string says 1,440 |
+| Molten salt plant | `MoltenSaltFissionReactorI` with a solid core drive | Fits, if the output suffices |
+| Armor resistance | `BoronCarbideArmor`, kinetic | 25% |
 | Known zero | `ApexSolidRocketx1` | 0 GW required, sorts as zero |
 | Thruster scaling | `ApexSolidRocketx1` and `x6` | Six times the thrust and mass, same exhaust velocity |
 | `Any_General` with demand | `PlasmaWaveDrivex5` | About 0.29 GW, any reactor |
 | Opposite directions | Any two plants and two radiators | Lower t/GW wins in both |
 | Armor direction | `SteelArmor` and `NanotubeArmor`, X-ray | Steel needs fewer points |
-| Missing damage | Any `Penetrator` missile | "Varies", sorts last both ways |
+| Derived damage | Any `Penetrator` missile | Kinetic energy at full delta-v, labelled as a reference |
 
-## Existing issues found
+## Wiki stats
 
-Not changed here. Both are in `apps/tech-tree/src-tauri/src/stats.rs` and affect today's wiki.
+The wiki takes these values from the comparison tables, so both show the same numbers: required power, thrust power and `Calc` cooling of drives, armor specialties, and gun and magnetic gun damage. This fixed three errors:
 
-1. **Required power disappears for powerful drives.** The number parser rejects thousands separators, so 92 drives silently lose the "Required power" stat. The existing test covers only a small value. Deriving the value, or removing commas, fixes it.
-2. **Armor half-value points have the wrong tone.** `armor` treats every specialty except `…Vulnerability` as higher-is-better and describes the X-ray and baryonic entries as absolute armor points. Both should be lower-is-better.
+1. Required power was missing for the 92 drives with grouped numbers, and thrust power for 101. Pulse drives showed a demand they don't have.
+2. Armor resistances showed 75% instead of 25%, and more halving points counted as better.
+3. Magnetic guns and `40mmNoseAutocannon` showed no damage.
+
+For missiles, the wiki shows only the listed warhead damage, under that name.
 
 ## Open checks
 
 Each needs a look at the game code or a comparison with the in-game ship designer:
 
-- Whether a missing `requiredProjectName` always means available from the start, and what unlocks region and base defense lasers
-- Waste heat formula, and the exhaust velocity threshold for `cooling: Calc`
+- Everything marked R in [Disputed claims](#disputed-claims). The armor multipliers come first: the in-game armor tooltip should read 25%, and nothing in the data confirms it.
+- Waste heat formula
 - Which power plants `Any_General` excludes, if any
-- Weapon cadence with salvos, default `salvo_shots`, magnetic gun damage, beam damage at range
+- The scale of `…Vulnerability` armor specialties, if a later build uses them
+- Beam damage at range
 - Vulnerability word thresholds and the effect of `collector`
 - Whether hab modules can skip upgrade steps
 
