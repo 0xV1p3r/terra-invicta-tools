@@ -62,6 +62,37 @@ jobs:
       - run: pnpm lint
       - run: pnpm test
 
+  # The planner journeys in a browser, on a synthetic backend: no game data needed.
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/tech-tree
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6.1.1
+        with:
+          package_json_file: apps/tech-tree/package.json
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: apps/tech-tree/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps --only-shell chromium
+      - run: pnpm test:e2e
+      # Traces of failed journeys, and the screenshots to look at.
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: browser-journeys
+          path: |
+            apps/tech-tree/playwright-report/
+            apps/tech-tree/test-results/
+
   # Fails when .github/workflows/actions.lock is out of sync with the workflows,
   # or a locked commit no longer belongs to its tag. Regenerate it with `gh actions-lock`.
   actions-lock:

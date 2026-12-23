@@ -105,6 +105,15 @@ If you change a DTO, commit the regenerated TypeScript bindings with it. Rust te
 
 From `apps/tech-tree/`, run `pnpm check`, `pnpm lint` and `pnpm test`.
 
+### Browser journeys
+
+`pnpm test:e2e` plays whole planner journeys in headless Chromium: planning a campaign by hand, updating it from a second save and undoing that, adding goals from the wiki, and comparing equipment and planning its research. Install the browser once with `pnpm exec playwright install --only-shell chromium`. The journeys need no game data, saves or Tauri build, and start their own dev server on port 1430.
+
+- `e2e/harness/` answers the app's Tauri commands in place of the Rust backend. It can fail a command or hold back its answer. A command without a scripted answer fails the test.
+- `e2e/scenario/` is the invented research, saves, plans and wiki. Equipment comes from `src/lib/mock/`, as in `pnpm dev`. Every plan is written out by hand, because the Rust tests cover routes and costs. A journey that reaches a new campaign state needs a new entry in `plans.ts`.
+
+Each journey runs at the app window's smallest and default sizes. Screenshots to look at are in `test-results/journeys/`. A test marked `test.fail` records a known bug, and fails once the bug is fixed. A failed test also keeps a trace, which `pnpm exec playwright show-report` opens. The journeys don't cover the native file picker, reading save files or writing campaigns to disk.
+
 CI (`.github/workflows/ci.yml`) runs all of these on pull requests and on pushes to `main`, with the Rust toolchain pinned in `rust-toolchain.toml`.
 
 ### Workflow actions

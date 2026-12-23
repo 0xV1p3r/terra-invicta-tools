@@ -9,6 +9,10 @@ static/
 /.svelte-kit
 /build
 
+# Browser journeys
+/test-results
+/playwright-report
+
 # OS
 .DS_Store
 Thumbs.db
