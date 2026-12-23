@@ -478,4 +478,53 @@ mod tests {
         assert_eq!(p.dependents_lost(t("A")), BTreeSet::from([t("C"), t("D"), t("E")]));
         assert!(p.up_to(t("D"), &Picks::new()).is_empty());
     }
+
+    /// A cyclic edge is never followed forever, whether Auto or a pick leads into it.
+    #[test]
+    fn cycles_terminate() {
+        // U needs V or W, V needs U: V can only follow U, so W is the way.
+        let ds = ds_with(
+            vec![
+                json!({"dataName": "U", "researchCost": 1.0, "prereqs": ["V"], "altPrereq0": "W"}),
+                tech("V", 1.0, &["U"]),
+                tech("W", 50.0, &[]),
+            ],
+            vec![],
+        );
+        let view = ds.overview();
+        let t = |n| id(&ds, model::TECH, n);
+        let progress = Progress::new();
+        let p = Planner::new(&view, &progress);
+        for goal in ["U", "V"] {
+            let plan = p.plan(&[t(goal)], &Picks::new());
+            assert_eq!(plan.steps.last(), Some(&t(goal)));
+            assert!(plan.steps.contains(&t("W")));
+        }
+        assert!(p.plan(&[t("U")], &Picks::from([((t("U"), 0), t("V"))])).steps.contains(&t("U")));
+    }
+
+    #[test]
+    fn unusable_picks_fall_back_to_the_estimate() {
+        let ds = ds_with(
+            vec![
+                tech("P", 10.0, &[]),
+                tech("Q", 5.0, &[]),
+                tech("Stuck", 1.0, &["Stuck2"]),
+                tech("Stuck2", 1.0, &["Stuck"]),
+                json!({"dataName": "G", "researchCost": 1.0, "prereqs": ["P"], "altPrereq0": "Q"}),
+                json!({"dataName": "H", "researchCost": 1.0, "prereqs": ["P", "Q"], "altPrereq0": "Stuck"}),
+            ],
+            vec![],
+        );
+        let view = ds.overview();
+        let t = |n| id(&ds, model::TECH, n);
+        let progress = Progress::new();
+        let p = Planner::new(&view, &progress);
+        // not an option of the group at all, or one that can never be researched
+        let plan = p.plan(&[t("G")], &Picks::from([((t("G"), 0), t("H"))]));
+        assert_eq!(plan.steps, [t("Q"), t("G")]);
+        assert!(!plan.choices[0].picked);
+        let plan = p.plan(&[t("H")], &Picks::from([((t("H"), 0), t("Stuck"))]));
+        assert_eq!(plan.steps, [t("P"), t("Q"), t("H")]);
+    }
 }

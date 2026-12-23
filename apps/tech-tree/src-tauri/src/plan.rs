@@ -299,8 +299,9 @@ fn resolve(view: &View<'_>, campaign: &Campaign) -> Resolved {
 mod tests {
     use serde_json::json;
     use ti_data::Scope;
+    use ti_data::SaveResearch;
     use ti_data::scenario::META;
-    use ti_data::test_support::{dataset, scenario};
+    use ti_data::test_support::{dataset, planning, scenario};
 
     use super::*;
     use crate::commands::tests::backend;
@@ -494,6 +495,88 @@ mod tests {
         let mut twice = counted.clone();
         twice.completed.push(Completion { key: R.into(), count: 1 });
         assert_eq!(keys(&plan(&ds, &twice).set_count(R, 2).unwrap()), [(A, 1), (R, 2)]);
+    }
+
+    /// The [`planning`] campaign as imported from `save`.
+    fn imported(ds: &ti_data::Dataset, save: &ti_save::Save, goals: &[&str]) -> Campaign {
+        let faction = ds.find(model::FACTION, planning::FACTION).unwrap();
+        let view = ds.view(Scope::scenario(ds.scenarios()[0].idx).with_faction(faction));
+        let research = SaveResearch::new(&view, save);
+        Campaign {
+            completed: research.completed.into_iter().map(|(key, count)| Completion { key, count }).collect(),
+            goals: strings(goals),
+            save: Some(SaveLink {
+                research_speed: research.research_speed,
+                progress: research
+                    .points
+                    .into_iter()
+                    .map(|p| SaveProgress {
+                        key: p.key,
+                        points: p.points,
+                        active: p.active,
+                    })
+                    .collect(),
+                available: research.unlocked,
+                ..SaveLink::default()
+            }),
+            ..campaign()
+        }
+    }
+
+    /// Steps with what each still costs, in order.
+    fn costs(r: &PlanResult) -> Vec<(&str, f64)> {
+        r.steps.iter().map(|s| (s.entity.key.as_str(), s.cost)).collect()
+    }
+
+    #[test]
+    fn excess_investment_costs_nothing_more() {
+        let ds = planning::dataset();
+        let mut save = planning::first_save();
+        save.research_speed = Some(2.0);
+        save.tech_slots[0].accumulated = 200.0;
+        // 8,000 / 2 − 200
+        assert_eq!(costs(&plan(&ds, &imported(&ds, &save, &[planning::B])).result()), [(planning::B, 3800.0)]);
+        save.tech_slots[0].accumulated = 4001.0;
+        let result = plan(&ds, &imported(&ds, &save, &[planning::B])).result();
+        assert_eq!(costs(&result), [(planning::B, 0.0)]);
+        assert_eq!(result.tech_cost, 0.0);
+    }
+
+    #[test]
+    fn a_project_the_save_has_not_unlocked_blocks_but_is_not_next() {
+        let ds = planning::dataset();
+        let goals = [planning::SHIP];
+        let result = plan(&ds, &imported(&ds, &planning::first_save(), &goals)).result();
+        assert_eq!(costs(&result), [(planning::LAB, 600.0), (planning::SHIP, 1000.0)]);
+        assert_eq!(result.status[planning::LAB], PlanStatus::NotUnlocked);
+        assert!(result.next.is_empty());
+
+        let result = plan(&ds, &imported(&ds, &planning::second_save(), &goals)).result();
+        assert_eq!(costs(&result), [(planning::LAB, 450.0), (planning::SHIP, 1000.0)]);
+        assert_eq!(result.status[planning::LAB], PlanStatus::Available);
+        assert_eq!(result.next.len(), 1);
+        assert!(result.steps[0].active);
+    }
+
+    #[test]
+    fn manual_campaigns_plan_without_a_save() {
+        let ds = planning::dataset();
+        let mut c = imported(&ds, &planning::first_save(), &[planning::SHIP, planning::REPEAT]);
+        c.save = None;
+        let result = plan(&ds, &c).result();
+        // full costs, and nothing is held back for an unlock the campaign knows nothing about
+        assert_eq!(costs(&result), [(planning::LAB, 600.0), (planning::SHIP, 1000.0), (planning::REPEAT, 10.0)]);
+        assert_eq!(result.status[planning::LAB], PlanStatus::Available);
+        assert_eq!(result.research_speed, 1.0);
+
+        // a repeatable goal is met by one completion; the next one costs more
+        c.completed.push(Completion {
+            key: planning::REPEAT.into(),
+            count: 2,
+        });
+        let p = plan(&ds, &c);
+        assert_eq!(p.result().status[planning::REPEAT], PlanStatus::Done);
+        assert_eq!(p.planner().cost(p.id(planning::REPEAT).unwrap()), 30.0);
     }
 
     fn real_campaign(b: &Backend) -> Campaign {
