@@ -96,6 +96,15 @@ import type { PlanResult } from './generated/PlanResult';
 export type { PlanResult } from './generated/PlanResult';
 import type { Unmarked } from './generated/Unmarked';
 export type { Unmarked } from './generated/Unmarked';
+export type { SaveLink } from './generated/SaveLink';
+import type { ResearchPreview } from './generated/ResearchPreview';
+export type { ResearchPreview } from './generated/ResearchPreview';
+export type { ResearchItem } from './generated/ResearchItem';
+export type { CompletionChange } from './generated/CompletionChange';
+export type { ProgressChange } from './generated/ProgressChange';
+export type { Invested } from './generated/Invested';
+import type { SaveCandidate } from './generated/SaveCandidate';
+export type { SaveCandidate } from './generated/SaveCandidate';
 
 /** Text filter and page of `getWikiEntries`. */
 export interface WikiPageArgs {
@@ -228,14 +237,25 @@ const tauriApi = {
 	 */
 	planUnmark: (lang: string, campaign: Campaign, key: EntityKey, confirmed: EntityKey[]) =>
 		invoke<Unmarked>('plan_unmark', { lang, campaign, key, confirmed }),
-	/** The game's save folder, if found. */
-	defaultSaveDir: () => invoke<string | null>('default_save_dir'),
 	/**
-	 * The campaign as of the save at `path`: `into` updated from it (keeping its name, goals and
-	 * choices), or a new one. Not saved yet.
+	 * Folder to look for saves in: that of the `linked` save if it still exists, else the game's
+	 * save folder (null if not found).
 	 */
-	importSave: (lang: string, path: string, into: Campaign | null = null) =>
-		invoke<Campaign>('import_save', { lang, path, into })
+	saveDir: (linked: string | null = null) => invoke<string | null>('save_dir', { linked }),
+	/** A new campaign from the save at `path`. Not saved yet. */
+	importSave: (lang: string, path: string) => invoke<Campaign>('import_save', { lang, path }),
+	/**
+	 * What updating `campaign` from the save at `path` changes, with the updated campaign to
+	 * save. Rejects if the save can't be read or is of another scenario or faction.
+	 */
+	previewSave: (lang: string, path: string, campaign: Campaign) =>
+		invoke<ResearchPreview>('preview_save', { lang, path, campaign }),
+	/** What undoing `campaign`'s last update from a save changes, with the restored campaign. */
+	previewUndo: (lang: string, campaign: Campaign) =>
+		invoke<ResearchPreview>('preview_undo', { lang, campaign }),
+	/** The latest saves in `dir`, each read to see whether it can update `campaign` (slow). */
+	recentSaves: (dir: string, campaign: Campaign) =>
+		invoke<SaveCandidate[]>('recent_saves', { dir, campaign })
 };
 
 // --- Browser mock mode -------------------------------------------------------
@@ -301,6 +321,7 @@ let mockExtracted = !mockOnboarding;
 let mockCancel = false;
 
 const MOCK_GAME_ROOT = '/home/player/.local/share/Steam/steamapps/common/Terra Invicta';
+const MOCK_SAVE_DIR = '/home/player/Saves';
 const MOCK_OLD_BUILD = '18823307';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -487,16 +508,24 @@ const mockApi: typeof tauriApi = {
 			...campaign,
 			id: campaign.id || `mock-${Date.now().toString(36)}`,
 			name: campaign.name.trim(),
-			updated: Math.floor(Date.now() / 1000)
+			updated: Math.max(Math.floor(Date.now() / 1000), campaign.updated + 1)
 		};
 		if (!saved.name) throw 'A campaign needs a name.';
 		storeMockCampaigns([...(mockCampaigns() ?? []).filter((c) => c.id !== saved.id), saved]);
 		return saved;
 	},
-	defaultSaveDir: async () => null,
+	saveDir: async () => MOCK_SAVE_DIR,
 	importSave: async () => {
 		throw 'Importing saves is not available in mock mode';
 	},
+	// Recorded research changes, applied to whichever campaign is shown.
+	previewSave: async (_lang, _path, campaign) =>
+		mockPreview('preview-save', campaign, {
+			completed: campaign.completed,
+			save: campaign.save
+		}),
+	previewUndo: async (_lang, campaign) => mockPreview('preview-undo', campaign, null),
+	recentSaves: () => fixture<SaveCandidate[]>('recent-saves'),
 	deleteCampaign: async (id) =>
 		storeMockCampaigns((mockCampaigns() ?? []).filter((c) => c.id !== id)),
 	getPlan: async (_lang, campaign) => mockPlan(campaign),
@@ -557,6 +586,17 @@ async function mockPlan(campaign: Campaign): Promise<PlanResult> {
 		techCost: cost(true),
 		projectCost: cost(false)
 	};
+}
+
+/** The recorded preview `name` with `campaign`'s identity, goals and picks. */
+async function mockPreview(
+	name: string,
+	campaign: Campaign,
+	previous: Campaign['previous']
+): Promise<ResearchPreview> {
+	const preview = await fixture<ResearchPreview>(name);
+	const { completed, save } = preview.candidate;
+	return { ...preview, candidate: { ...campaign, completed, save, previous } };
 }
 
 /** The stored mock campaigns; null before the first list (which stores the sample). */

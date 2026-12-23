@@ -2,6 +2,7 @@
 import type { Completion } from "./Completion";
 import type { EntityKey } from "./EntityKey";
 import type { PlanPick } from "./PlanPick";
+import type { ResearchSnapshot } from "./ResearchSnapshot";
 import type { SaveLink } from "./SaveLink";
 
 /**
@@ -31,6 +32,11 @@ goals: Array<EntityKey>, picks: Array<PlanPick>,
  */
 save: SaveLink | null, 
 /**
- * Last save, Unix seconds (set by the backend).
+ * The research state before the last update from a save, to undo it.
+ */
+previous?: ResearchSnapshot | null, 
+/**
+ * Last save, Unix seconds (set by the backend). Higher after every save, so it also tells
+ * the campaign's revisions apart.
  */
 updated: number, };

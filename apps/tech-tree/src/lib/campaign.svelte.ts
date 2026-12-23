@@ -30,7 +30,7 @@ export interface PendingUnmark {
 	lost: EntityKey[];
 }
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+export const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 class CampaignState {
 	/** Saved campaigns, most recently saved first (null until loaded). */
@@ -127,7 +127,7 @@ class CampaignState {
 
 	/** Pick a save file (starting in the game's save folder) and import it into a new campaign. */
 	async importSaveFile() {
-		const dir = await api.defaultSaveDir().catch(() => null);
+		const dir = await api.saveDir().catch(() => null);
 		const path = await this.call(() =>
 			api.pickSaveFile('Import a Terra Invicta save', dir ?? undefined)
 		);
@@ -142,13 +142,31 @@ class CampaignState {
 		return saved;
 	}
 
+	/** Campaign `id` once its queued edits are saved (null: deleted). */
+	async settled(id: string): Promise<Campaign | null> {
+		let settled: Campaign | null = null;
+		await this.edits.edit(id, (c) => {
+			settled = c;
+			return null;
+		});
+		return settled;
+	}
+
 	/**
-	 * Replace the active campaign's research state with the save at `path` (default: the save
-	 * it was imported from); goals, choices and name stay.
+	 * Save a previewed campaign (see `ResearchPreview`), made with data revision `data`. Resolves
+	 * with false, changing nothing, if anything the preview was made from is no longer current:
+	 * the campaign was edited, deleted or switched away from, or other data loaded. The candidate
+	 * still has the `updated` of the campaign it was made from. Rejects if saving fails.
 	 */
-	updateFromSave(path = this.active?.save?.path) {
-		const lang = chosenScope.current.lang;
-		return path ? this.edit(this.activeId, (c) => api.importSave(lang, path, c)) : null;
+	async applyPreview(candidate: Campaign, data: number): Promise<boolean> {
+		const saved = await this.edits.edit(candidate.id, (c) =>
+			c.updated === candidate.updated &&
+			this.activeId === candidate.id &&
+			dataRevision.current === data
+				? candidate
+				: null
+		);
+		return saved !== null;
 	}
 
 	rename(id: string, name: string) {
