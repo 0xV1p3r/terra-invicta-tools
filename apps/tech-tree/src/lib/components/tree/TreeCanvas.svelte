@@ -24,7 +24,9 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { canvasControl } from '#lib/components/styles.ts';
+	import { HIDDEN_NAME } from '#lib/plan-view.ts';
 	import { settings } from '#lib/settings.svelte.ts';
+	import { spoilersShown } from '#lib/spoilers.svelte.ts';
 	import { app } from '#lib/state.svelte.ts';
 	import { Camera, viewToRemember, type View as CameraView } from './camera';
 	import { CHECK_GLYPH, FLAGS, GOAL_GLYPH } from './flags';
@@ -122,7 +124,28 @@
 	$effect(() => {
 		shown = ready ? graph : null;
 	});
+	/**
+	 * Research on screen that may not be named (plan page with spoilers off). A string so the scene
+	 * is only rebuilt when it changes, not on every plan.
+	 */
+	const unnamedKey = $derived(
+		spoilersShown()
+			? ''
+			: (graph?.nodes ?? [])
+					.filter((n) => campaign.view.isHidden(n.key, false))
+					.map((n) => n.key)
+					.join('\n')
+	);
+	/** The graph as it may be shown: cards, hover card, menu and announcements name it from here. */
+	const named = $derived.by(() => {
+		if (!graph || !unnamedKey) return graph;
+		const unnamed = new Set(unnamedKey.split('\n'));
+		const name = (n: TreeGraph['nodes'][number]) =>
+			unnamed.has(n.key) ? { ...n, name: HIDDEN_NAME } : n;
+		return { ...graph, nodes: graph.nodes.map(name) };
+	});
 	const scene = $derived.by(() => {
+		const graph = named;
 		if (!graph) return null;
 		const options = { hideRedundant: settings.hideRedundantLinks };
 		if (!hiddenKey) return buildScene(graph, options);
@@ -765,7 +788,8 @@
 		menu = { key: n.key, name: n.item.name, x, y };
 	}
 
-	const nameOf = (key: EntityKey) => graph?.nodes.find((n) => n.key === key)?.name ?? key;
+	const nameOf = (key: EntityKey) =>
+		named?.nodes.find((n) => n.key === key)?.name ?? campaign.view.name(key, spoilersShown());
 
 	// --- hover card -------------------------------------------------------------------
 

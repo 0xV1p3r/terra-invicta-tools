@@ -6,7 +6,7 @@
 	import CircleCheck from '@lucide/svelte/icons/circle-check';
 	import CircleDot from '@lucide/svelte/icons/circle-dot';
 	import Target from '@lucide/svelte/icons/target';
-	import type { EntityDetail, UnlockItem, UnlockKind } from '#lib/api.ts';
+	import type { EntityDetail, EntityRef, UnlockItem, UnlockKind } from '#lib/api.ts';
 	import { campaign } from '#lib/campaign.svelte.ts';
 	import { CATEGORIES } from '#lib/categories.ts';
 	import EntityIcon from '#lib/components/detail/EntityIcon.svelte';
@@ -21,6 +21,7 @@
 		requirementChoices,
 		UNLOCK_LABELS
 	} from '#lib/format.ts';
+	import { spoilersShown } from '#lib/spoilers.svelte.ts';
 	import { app } from '#lib/state.svelte.ts';
 	import CategoryIcon from './CategoryIcon.svelte';
 	import { cachedDetail, loadDetail } from './hover-detail';
@@ -50,7 +51,12 @@
 	const MAX_EFFECTS = 6;
 	const MAX_UNLOCK_NAMES = 4;
 
-	const cardWidth = $derived(expanded ? EXPANDED_WIDTH : CARD_WIDTH);
+	/** Expanded, unless its details would tell what a hidden spoiler is. */
+	const detailed = $derived(expanded && !campaign.view.isHidden(node.key, spoilersShown()));
+	const isHidden = (entity: EntityRef) => entity.spoiler && !spoilersShown();
+	const nameOf = (entity: EntityRef) => (isHidden(entity) ? 'Spoiler hidden' : entity.name);
+
+	const cardWidth = $derived(detailed ? EXPANDED_WIDTH : CARD_WIDTH);
 	const left = $derived(x + 8 + cardWidth > width ? Math.max(8, x - cardWidth - 8) : x + 8);
 	let cardHeight = $state(0);
 	const top = $derived(Math.max(8, Math.min(y, height - cardHeight - 8)));
@@ -68,7 +74,7 @@
 		const scope = $state.snapshot(app.dataScope);
 		const id = ++latest;
 		failed = false;
-		if (!expanded) {
+		if (!detailed) {
 			detail = null;
 			return;
 		}
@@ -162,7 +168,7 @@
 				</div>
 			{/each}
 
-			{#if expanded && detail}
+			{#if detailed && detail}
 				{#if summary}
 					<p class="line-clamp-4 whitespace-pre-line text-muted-foreground">{summary}</p>
 				{/if}
@@ -186,8 +192,8 @@
 							{#each group.options as option, j (j)}
 								{#if j > 0}<span class="text-muted-foreground">or</span>{/if}
 								<span class="inline-flex min-w-0 items-center gap-1 font-medium">
-									<EntityIcon entity={option} size={14} />
-									<span class="truncate">{option.name}</span>
+									{#if !isHidden(option)}<EntityIcon entity={option} size={14} />{/if}
+									<span class="truncate">{nameOf(option)}</span>
 								</span>
 							{/each}
 							{#each group.hidden as hidden, j (j)}
@@ -195,8 +201,8 @@
 										or
 									</span>{/if}
 								<span class="inline-flex min-w-0 items-center gap-1 text-muted-foreground">
-									<EntityIcon entity={hidden} size={14} />
-									<span class="truncate">{hidden.name}</span>
+									{#if !isHidden(hidden)}<EntityIcon entity={hidden} size={14} />{/if}
+									<span class="truncate">{nameOf(hidden)}</span>
 								</span>
 							{/each}
 						</div>
@@ -211,9 +217,11 @@
 						{@const tone = SENTIMENT[effect.sentiment] ?? SENTIMENT.neutral}
 						<div class="flex items-start justify-between gap-2">
 							<span class="line-clamp-2 min-w-0">
-								{effect.label ?? effect.text ?? effect.entity.name}
+								{isHidden(effect.entity)
+									? nameOf(effect.entity)
+									: (effect.label ?? effect.text ?? effect.entity.name)}
 							</span>
-							{#if effect.modifier}
+							{#if effect.modifier && !isHidden(effect.entity)}
 								<Badge variant="outline" class="h-5 shrink-0 font-mono tabular-nums {tone.badge}">
 									{effect.modifier}
 								</Badge>
@@ -232,7 +240,7 @@
 							<span class="text-muted-foreground">({items.length})</span>
 							<div class="flex flex-col gap-0.5 text-muted-foreground">
 								{#each items.slice(0, MAX_UNLOCK_NAMES) as item, i (i)}
-									<div class="line-clamp-2 break-words">{item.entity.name}</div>
+									<div class="line-clamp-2 break-words">{nameOf(item.entity)}</div>
 								{/each}
 								{@render more(items.length - MAX_UNLOCK_NAMES)}
 							</div>
@@ -240,7 +248,7 @@
 					{/each}
 					<p class="text-muted-foreground">Click for all unlocks</p>
 				{/if}
-			{:else if expanded && !failed}
+			{:else if detailed && !failed}
 				<div class="flex flex-col gap-1.5 pt-1">
 					<Skeleton class="h-3 w-full" />
 					<Skeleton class="h-3 w-5/6" />

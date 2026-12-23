@@ -236,6 +236,7 @@ export function planOf(c: Campaign, lang: string): PlanResult {
 		projectCost: s.projectCost ?? 0,
 		researchSpeed: 1,
 		unreachable: [],
-		unknown: []
+		unknown: [],
+		spoilers: []
 	};
 }

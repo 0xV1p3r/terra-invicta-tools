@@ -23,7 +23,7 @@
 	import { ScrollArea } from '#lib/components/ui/scroll-area/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
-	import { formatChange, formatCost, formatCostFull, readableKey } from '#lib/format.ts';
+	import { formatChange, formatCost, formatCostFull } from '#lib/format.ts';
 	import { cheaperOption, planChange, type NextStep } from '#lib/plan-view.ts';
 	import { settings } from '#lib/settings.svelte.ts';
 	import { app } from '#lib/state.svelte.ts';
@@ -307,7 +307,7 @@
 						<Alert.Title>Research not found</Alert.Title>
 						<Alert.Description class="text-warning/90">
 							The campaign mentions research this game data doesn't have (renamed or removed in a
-							game update?): {plan.unknown.map(readableKey).join(', ')}. It is kept, but ignored.
+							game update?): {plan.unknown.map(nameOf).join(', ')}. It is kept, but ignored.
 						</Alert.Description>
 					</Alert.Root>
 				{/if}

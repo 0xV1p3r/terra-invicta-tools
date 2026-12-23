@@ -32,6 +32,9 @@ export function planInputKey(c: Campaign | null, lang: string, revision: number)
 	]);
 }
 
+/** Stands in for the name of research that may not be named (see `PlanView.isHidden`). */
+export const HIDDEN_NAME = 'Hidden research';
+
 /** How each status reads, wherever it is shown (see `PlanView.label`). */
 const STATUS_LABELS: Record<PlanStatus, string> = {
 	done: 'Researched',
@@ -134,6 +137,7 @@ export class PlanView {
 	private readonly goalSet: ReadonlySet<EntityKey>;
 	private readonly counts: ReadonlyMap<EntityKey, number>;
 	private readonly refs: ReadonlyMap<EntityKey, EntityRef>;
+	private readonly spoilers: ReadonlySet<EntityKey>;
 
 	/**
 	 * `campaign` null: no campaign (any `plan` is ignored). `plan` null with a campaign: its plan
@@ -162,6 +166,7 @@ export class PlanView {
 			for (const o of c.options) refs.set(o.entity.key, o.entity);
 		}
 		this.refs = refs;
+		this.spoilers = new Set(this.plan?.spoilers);
 	}
 
 	/** Status of a tech or project (undefined: no campaign, no plan yet, or not research of it). */
@@ -258,14 +263,18 @@ export class PlanView {
 		return this.refs.get(key);
 	}
 
-	/** It is a spoiler and spoilers are off (`spoilers`): neither its name nor its key may show. */
+	/**
+	 * It is a spoiler and spoilers are off (`spoilers`): neither its name nor its key may show.
+	 * So is all research until the campaign's plan tells which of it is a spoiler.
+	 */
 	isHidden(key: EntityKey, spoilers: boolean): boolean {
-		return !spoilers && !!this.refs.get(key)?.spoiler;
+		if (spoilers || !this.hasCampaign) return false;
+		return !this.plan || this.spoilers.has(key) || !!this.refs.get(key)?.spoiler;
 	}
 
 	/** Its name, for text and tooltips. Researched goals only have a key. */
 	name(key: EntityKey, spoilers: boolean): string {
-		if (this.isHidden(key, spoilers)) return 'Hidden research';
+		if (this.isHidden(key, spoilers)) return HIDDEN_NAME;
 		return this.refs.get(key)?.name ?? readableKey(key);
 	}
 

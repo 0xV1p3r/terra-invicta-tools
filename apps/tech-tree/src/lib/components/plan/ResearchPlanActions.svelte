@@ -13,7 +13,7 @@
 	import { campaign, type PendingUnmark } from '#lib/campaign.svelte.ts';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { readableKey } from '#lib/format.ts';
+	import { spoilersShown } from '#lib/spoilers.svelte.ts';
 	import { sectionHeading } from '#lib/components/styles.ts';
 	import GoalButton from './GoalButton.svelte';
 	import { STATUS_ICONS } from './plan-ui.svelte.ts';
@@ -194,7 +194,7 @@
 				</AlertDialog.Description>
 			</AlertDialog.Header>
 			<ul class="max-h-48 list-disc overflow-y-auto pl-5 text-sm">
-				{#each keys as key (key)}<li>{readableKey(key)}</li>{/each}
+				{#each keys as key (key)}<li>{campaign.view.name(key, spoilersShown())}</li>{/each}
 			</ul>
 			<AlertDialog.Footer>
 				<AlertDialog.Cancel>Cancel</AlertDialog.Cancel>

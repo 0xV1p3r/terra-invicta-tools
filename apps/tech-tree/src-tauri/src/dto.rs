@@ -1281,4 +1281,7 @@ pub struct PlanResult {
     pub unreachable: Vec<EntityRef>,
     /// Campaign keys (completed, goals, picks) that are not research of this build and scope.
     pub unknown: Vec<String>,
+    /// Techs and projects of any faction that are spoilers: not named while spoilers are off.
+    #[cfg_attr(test, ts(as = "Vec<EntityKey>"))]
+    pub spoilers: Vec<String>,
 }

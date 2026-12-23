@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { api, assetUrl, type SearchHit, type EntityKind, type TechCategory } from '#lib/api.ts';
+	import { spoilersShown } from '#lib/spoilers.svelte.ts';
 	import { app } from '#lib/state.svelte.ts';
 	import { KIND_LABELS } from '#lib/format.ts';
 	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.ts';
@@ -23,6 +24,8 @@
 	let open = $state(false);
 	let query = $state('');
 	let hits = $state<SearchHit[]>([]);
+	/** The hits that may be named: like the wiki, search leaves out hidden spoilers. */
+	const shown = $derived(spoilersShown() ? hits : hits.filter((hit) => !hit.entity.spoiler));
 	let loading = $state(false);
 	let error = $state<string | null>(null);
 	let retry = $state(0);
@@ -169,7 +172,7 @@
 			<div role="status" class="px-4 py-6 text-center text-sm text-muted-foreground">
 				Searching…
 			</div>
-		{:else if !hits.length}
+		{:else if !shown.length}
 			<div role="status" class="px-4 py-6 text-center text-sm text-muted-foreground">
 				{#if !query.trim()}
 					Type to search
@@ -179,7 +182,7 @@
 			</div>
 		{:else}
 			<Command.Group heading="Results">
-				{#each hits as hit (hit.entity.key)}
+				{#each shown as hit (hit.entity.key)}
 					{@const entity = hit.entity}
 					{@const Icon = icons[entity.kind]}
 					<Command.Item value={entity.key} onSelect={() => select(hit)}>

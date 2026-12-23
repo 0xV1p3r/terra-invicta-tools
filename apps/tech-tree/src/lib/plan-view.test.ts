@@ -134,7 +134,23 @@ describe('PlanView', () => {
 		expect(v.isHidden(spoiler.key, false)).toBe(true);
 		expect(v.name(spoiler.key, false)).toBe('Hidden research');
 		expect(v.name(spoiler.key, true)).toBe('Name of TIProjectTemplate:3');
+	});
+
+	it('hides researched, unplanned and unknown spoilers too, which the plan has only keys of', () => {
+		const v = new PlanView({ ...plan, spoilers: ['t:1', 't:6', 't:gone'] }, campaign);
+		for (const key of ['t:1', 't:6', 't:gone']) {
+			expect(v.name(key, false)).toBe('Hidden research');
+			expect(v.name(key, true)).not.toBe('Hidden research');
+		}
 		expect(v.name('t:2', false)).toBe('Name of t:2');
+	});
+
+	it('names no research until the plan tells what is a spoiler', () => {
+		const pending = new PlanView(null, campaign);
+		expect(pending.name('t:2', false)).toBe('Hidden research');
+		expect(pending.isHidden('t:2', true)).toBe(false);
+		// Without a campaign nothing is planned, and nothing hidden.
+		expect(new PlanView(null, null).isHidden('t:2', false)).toBe(false);
 	});
 
 	it('works out what is left for a goal, with earlier goals', () => {

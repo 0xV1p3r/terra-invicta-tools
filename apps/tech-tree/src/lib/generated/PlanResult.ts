@@ -35,4 +35,8 @@ unreachable: Array<EntityRef>,
 /**
  * Campaign keys (completed, goals, picks) that are not research of this build and scope.
  */
-unknown: Array<string>, };
+unknown: Array<string>, 
+/**
+ * Techs and projects of any faction that are spoilers: not named while spoilers are off.
+ */
+spoilers: Array<EntityKey>, };

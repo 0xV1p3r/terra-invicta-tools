@@ -87,3 +87,75 @@ test('names spoilers in the plan only when they are shown', async ({ page, scena
 		await expect(plan.choice('Example Torch')).toHaveText('Auto: Example Plasma');
 	});
 });
+
+test('names no spoiler in the plan tree, its menu, details or search', async ({
+	page,
+	scenario,
+	shot
+}) => {
+	const plan = new PlanPage(page);
+	const tree = page.getByRole('application', { name: 'Research tree' });
+	const secret = /Example Ring|E2eRing/;
+	const text = () => page.locator('body').evaluate((el) => el.outerHTML);
+	/** What was written on canvases since the last call. */
+	const drawn = () =>
+		page.evaluate(() => (globalThis as unknown as { drawn: string[] }).drawn.splice(0).join('\n'));
+	const redraw = () => page.getByRole('button', { name: 'Fit tree' }).click();
+	await page.addInitScript(() => {
+		const drawn: string[] = [];
+		Object.assign(globalThis, { drawn });
+		const { fillText } = CanvasRenderingContext2D.prototype;
+		CanvasRenderingContext2D.prototype.fillText = function (...args) {
+			drawn.push(args[0]);
+			return fillText.apply(this, args);
+		};
+	});
+	scenario.spoilers.add(RING);
+	scenario.seedImported(SAVE_A.path, [RING]);
+
+	await test.step('the sandbox tree names everything', async () => {
+		await page.goto('/');
+		await expect.poll(drawn).toContain('Example Ring');
+	});
+
+	await test.step('card, hover card, announcement and details', async () => {
+		await plan.show();
+		await page.getByRole('main').getByRole('button', { name: NAME }).click();
+		await expect(plan.goals).toHaveText(/Spoiler hidden/);
+		await expect.poll(drawn).toContain('Hidden');
+		await redraw();
+		await tree.hover();
+		await expect(page.locator('main [data-slot="card-title"]')).toHaveText('Hidden research');
+		await shot('spoilers-tree-hidden');
+		await tree.click();
+		await expect(plan.treeSummary).toContainText('Hidden research');
+		await expect(page.getByRole('button', { name: 'Enable spoilers' })).toBeVisible();
+		await redraw();
+		expect(await text()).not.toMatch(secret);
+		expect(await drawn()).not.toMatch(secret);
+		await shot('spoilers-details-hidden');
+	});
+
+	await test.step('menu', async () => {
+		await tree.press('Shift+F10');
+		await expect(page.getByRole('menu')).toContainText('Hidden research');
+		expect(await text()).not.toMatch(secret);
+		await page.keyboard.press('Escape');
+	});
+
+	await test.step('search', async () => {
+		await page.getByRole('button', { name: 'Search entities' }).click();
+		await page.getByRole('combobox', { name: 'Search entities' }).fill('Example');
+		await expect(page.getByRole('option')).toHaveCount(5);
+		await expect(page.getByRole('option', { name: secret })).toHaveCount(0);
+		await page.keyboard.press('Escape');
+	});
+
+	await test.step('shown on request', async () => {
+		await page.getByRole('button', { name: 'Enable spoilers' }).click();
+		await expect(plan.treeSummary).toContainText('Example Ring');
+		await expect(page.getByRole('heading', { name: 'Example Ring', exact: true })).toBeVisible();
+		await redraw();
+		await expect.poll(drawn).toContain('Example Ring');
+	});
+});

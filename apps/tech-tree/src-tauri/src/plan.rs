@@ -166,7 +166,20 @@ impl<'d> CampaignPlan<'d> {
             research_speed: r.research_speed,
             unreachable: plan.unreachable.iter().map(|&id| entity_ref(view, texts, id, spoilers)).collect(),
             unknown: r.unknown.clone(),
+            spoilers: self.spoiler_research(),
         }
+    }
+
+    /// Keys of the techs and projects that are spoilers, sorted.
+    fn spoiler_research(&self) -> Vec<String> {
+        let mut keys: Vec<String> = self
+            .spoilers
+            .iter()
+            .filter(|&&id| matches!(self.view.kind(id), model::Kind::Tech | model::Kind::Project))
+            .map(|&id| refs::key(&self.view, id))
+            .collect();
+        keys.sort_unstable();
+        keys
     }
 
     /// Points left for a plan's steps, by who pays them.
@@ -683,10 +696,12 @@ mod tests {
         // Ship still needs Lab, Repeat was completed (and is unlocked again), Modded is unknown
         assert_eq!(result.discovery, BTreeMap::from([(LAB.to_string(), DiscoveryEvidence::Pending)]));
         assert_eq!((result.status[SHIP], result.status[REPEAT]), (PlanStatus::Locked, PlanStatus::Done));
-        assert!(result.unknown.is_empty());
+        assert!(result.unknown.is_empty() && result.spoilers.is_empty());
         // a spoiler's reason is not told, whatever the settings show
         p.spoilers = Arc::new(HashSet::from([p.id(LAB).unwrap()]));
-        assert!(p.result().discovery.is_empty());
+        let result = p.result();
+        assert!(result.discovery.is_empty());
+        assert_eq!(result.spoilers, strings(&[LAB]));
     }
 
     #[test]

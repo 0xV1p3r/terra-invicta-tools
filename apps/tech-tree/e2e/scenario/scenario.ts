@@ -13,7 +13,7 @@ export class Scenario {
 	readonly campaigns = new Map<string, Campaign>();
 	/** What the native file picker returns next; null = dismissed. */
 	pickedFile: string | null = null;
-	/** Research that is a spoiler in plans and previews. */
+	/** Research that is a spoiler in plans, previews, details and search. */
 	readonly spoilers = new Set<EntityKey>();
 	/** What the campaign's save says of projects that are not unlocked. */
 	discovery: PlanResult['discovery'] = {};
@@ -36,11 +36,12 @@ export class Scenario {
 		extraction_status: () => null,
 		get_tree: ({ scope, filter }) => treeOf(filter, scope.lang),
 		get_properties: () => [],
-		get_entity: ({ scope, key }) => detailOf(key, scope.lang),
+		get_entity: ({ scope, key }) => this.markSpoilers(detailOf(key, scope.lang)),
 		search: ({ scope, query, all, kinds, limit }) =>
 			searchFor(query, scope.lang, all)
 				.filter((hit) => !kinds.length || kinds.includes(hit.entity.kind))
-				.slice(0, limit),
+				.slice(0, limit)
+				.map((hit) => this.markSpoilers(hit)),
 		get_wiki_index: ({ scope, spoilers }) => wikiIndex(scope.lang, spoilers),
 		get_wiki_entries: ({ scope, ...query }) => wikiEntries(scope.lang, query),
 		get_equipment: getEquipment,
@@ -49,7 +50,11 @@ export class Scenario {
 		save_campaign: ({ campaign }) => this.save(campaign),
 		delete_campaign: ({ id }) => void this.campaigns.delete(id),
 		get_plan: ({ campaign, lang }) =>
-			this.markSpoilers({ ...planOf(campaign, lang), discovery: this.discovery }),
+			this.markSpoilers({
+				...planOf(campaign, lang),
+				discovery: this.discovery,
+				spoilers: [...this.spoilers]
+			}),
 		get_plan_graph: ({ campaign, lang }) => {
 			const { techCost, projectCost } = planOf(campaign, lang);
 			return { ...graphOf(stepsOf(campaign), lang), totalCost: techCost + projectCost };
