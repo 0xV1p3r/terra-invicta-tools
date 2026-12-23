@@ -79,6 +79,10 @@ it('plans only verified routes', () => {
 	expect(canPlan({ kind: 'unknown', reason: 'missingProject' })).toBe(false);
 });
 
-it('fails clearly in the browser', async () => {
-	await expect(equipmentApi.getEquipment('en', sandbox, 'gun')).rejects.toContain('Mock mode');
+it('lists invented equipment in the browser', async () => {
+	const page = await equipmentApi.getEquipment('en', sandbox, 'gun');
+	expect(page.rows.map((r) => r.name)).toEqual([
+		'Example Small Autocannon',
+		'Example Big Autocannon'
+	]);
 });

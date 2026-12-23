@@ -133,8 +133,10 @@ export function createEquipmentApi(call: Invoke) {
 
 export type EquipmentApi = ReturnType<typeof createEquipmentApi>;
 
+// Browser mode has invented equipment. `DEV` is spelled out so that builds drop it.
+const mockCall: Invoke = async (command, args) =>
+	(await import('./mock/equipment.ts')).equipmentCall(command, args);
+
 export const equipmentApi: EquipmentApi = createEquipmentApi(
-	mockMode
-		? (command) => Promise.reject(`Mock mode: ${command} is not available without the app`)
-		: invoke
+	import.meta.env.DEV && mockMode ? mockCall : invoke
 );
