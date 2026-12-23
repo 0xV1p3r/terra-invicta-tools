@@ -15,6 +15,8 @@ Pick a research goal and see what you still need, how much it costs and what to 
 
 You can also explore the full tech tree, look up unlocks in the wiki and browse the solar system without creating a campaign.
 
+See the [player guide](docs/PLAYER_GUIDE.md) for importing and updating saves, undo and how planning works.
+
 ## Install
 
 Download the latest version from the [releases page](https://github.com/0xV1p3r/terra-invicta-tools/releases):

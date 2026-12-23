@@ -5,7 +5,19 @@
 ### Added
 
 - **Research planner**: a Plan page next to the tech tree and the solar system map. Create a campaign for a scenario and faction, mark what you have researched (right-click a card, or use the details panel) and pick goals. The plan panel lists the missing research in an order you can research it, what to research next, the research points still needed and the "any of" requirements it chose (you can switch them). The page shows either the path to your goals on its own or the full tree with the campaign's progress: completed research, research you can start now, plan step numbers and goals. The full tree can hide or dim completed research. The tech tree page keeps its own scenario and faction and shows no campaign.
-- **Import from a save**: start a campaign from a Terra Invicta save, or update one from it. The import marks the research you have completed, counts research points already put in, uses the campaign's research speed for costs, and marks projects whose prerequisites are met but that the game has not unlocked yet. Saves are only read, never changed.
+- **Route choices explained**: for every "any of" requirement, the plan shows Auto's estimate for each option next to what switching would change in the whole plan. Auto compares the points left to pay, counts shared research once and doesn't look ahead to later goals. "Research next" says how many steps each item unblocks.
+- **Import from a save**: start a campaign from a Terra Invicta save. The import marks the research you have completed, counts research points already put in and uses the campaign's research speed for costs. Saves are only read, never changed.
+- **Update from a save**: preview what a newer save changes before you apply it, link a save to a campaign you marked by hand, or choose another file. An update replaces completed research, including manual changes, and keeps goals, route choices and the name. The app asks before a rollback or a likely switch of playthrough. You can undo the last update, also after a restart.
+- **Projects not unlocked yet**: in an imported campaign, projects whose prerequisites are met but that the game has not unlocked stay out of "Research next". The plan says whether one awaits discovery or missed its last roll, but only where the game would show it to you.
+- **Goals from the wiki**: add a tech or project to a campaign's goals from its wiki page, view the plan and go back. A campaign you create on the way becomes active at once, even if you then cancel adding the goal.
+- **[Player guide](https://github.com/0xV1p3r/terra-invicta-tools/blob/main/docs/PLAYER_GUIDE.md)**: planning, save updates and undo, and the limits of the numbers.
+
+### Fixed
+
+- Wiki stats of ship equipment:
+  - Required power was missing for many drives. Pulse drives now show 0 because they power themselves, although the game files list a demand.
+  - Armor resistances now show the damage taken off: a listed 0.75 reads as 25%, not 75%. This follows our reading of the game's rules and hasn't been checked against its armor tooltip.
+  - Magnetic guns now show damage, worked out at muzzle velocity against a target at rest.
 
 ## [0.1.0] - 2026-11-16
 
