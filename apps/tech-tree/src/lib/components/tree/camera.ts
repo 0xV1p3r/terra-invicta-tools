@@ -20,6 +20,16 @@ export interface View {
 	zoom: number;
 }
 
+/**
+ * What to remember of the camera when the canvas leaves a graph of `nodes` nodes: its view if it
+ * was `placed` on that graph, `undefined` to keep what is remembered. An empty graph has no spot
+ * to return to, so it forgets it (`null`) and the next graph is fitted.
+ */
+export function viewToRemember(nodes: number, placed: boolean, { x, y, zoom }: View) {
+	if (nodes === 0) return null;
+	return placed ? { x, y, zoom } : undefined;
+}
+
 const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
 
 export class Camera {

@@ -26,7 +26,7 @@
 	import { canvasControl } from '#lib/components/styles.ts';
 	import { settings } from '#lib/settings.svelte.ts';
 	import { app } from '#lib/state.svelte.ts';
-	import { Camera, type View as CameraView } from './camera';
+	import { Camera, viewToRemember, type View as CameraView } from './camera';
 	import { CHECK_GLYPH, FLAGS, GOAL_GLYPH } from './flags';
 	import HoverCard from './HoverCard.svelte';
 	import MiniMap from './MiniMap.svelte';
@@ -153,7 +153,7 @@
 	 * research doesn't refit it.
 	 */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity
-	const cameras = new Map<string, CameraView>();
+	const cameras = new Map<string, CameraView | null>();
 	const CAMERAS_SIZE = 8;
 	const cameraKey = (key: string) => {
 		const req = JSON.parse(key) as typeof request;
@@ -163,10 +163,12 @@
 	function show(key: string, g: TreeGraph) {
 		// Called from the loading effect: reading `loaded` there must not make it a dependency.
 		const current = untrack(() => loaded);
-		if (current && fitted === current.graph) {
+		const left =
+			current && viewToRemember(current.graph.nodes.length, fitted === current.graph, camera);
+		if (current && left !== undefined) {
 			const previous = cameraKey(current.key);
 			cameras.delete(previous);
-			cameras.set(previous, { x: camera.x, y: camera.y, zoom: camera.zoom });
+			cameras.set(previous, left);
 			if (cameras.size > CAMERAS_SIZE) cameras.delete(cameras.keys().next().value!);
 		}
 		app.treeKeys = new Set(g.nodes.map((n) => n.key));
