@@ -34,6 +34,7 @@
 		sectionHeading,
 		subHeading
 	} from '#lib/components/styles.ts';
+	import CampaignError from './CampaignError.svelte';
 	import { planUi, STATUS_ICONS } from './plan-ui.svelte.ts';
 
 	const AUTO = '__auto__';
@@ -258,23 +259,7 @@
 			<X />
 		</Button>
 	</div>
-	{#if campaign.error}
-		<div
-			class="flex items-start gap-2 border-b {panelPadding} py-1.5 text-xs text-destructive"
-			role="alert"
-		>
-			<TriangleAlert class="mt-px size-3.5 shrink-0" />
-			<span class="min-w-0 flex-1 break-words">{campaign.error}</span>
-			<button
-				type="button"
-				class="shrink-0 rounded-sm opacity-70 hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-				aria-label="Dismiss error"
-				onclick={() => (campaign.error = null)}
-			>
-				<X class="size-3.5" />
-			</button>
-		</div>
-	{/if}
+	<CampaignError />
 	<ScrollArea class="min-h-0 flex-1">
 		<div class="{panelPadding} py-3 text-sm">
 			{#if !active || !plan}

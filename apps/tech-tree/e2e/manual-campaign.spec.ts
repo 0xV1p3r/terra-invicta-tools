@@ -156,3 +156,37 @@ test('a failed write is reported', async ({ page, scenario }) => {
 	await plan.expectTotals('700', '1k');
 	await expect(plan.panel.getByRole('alert')).toHaveCount(0);
 });
+
+test('a failed write is reported, and can be retried, with the plan panel closed', async ({
+	page,
+	scenario,
+	shot
+}) => {
+	const plan = new PlanPage(page);
+	const error = page.getByRole('alert').filter({ hasText: 'disk full' });
+	const addGoal = async () => {
+		await page.getByRole('application', { name: 'Research tree' }).press('Shift+F10');
+		await page.getByRole('menuitem', { name: 'Add as goal' }).click();
+	};
+	scenario.seedManual('By hand', [TORCH]);
+	await plan.open();
+	await page.getByRole('main').getByRole('button', { name: 'By hand' }).click();
+	await plan.select('Example Ring');
+	await page.getByRole('button', { name: 'Close plan panel' }).click();
+	await expect(plan.panel).toBeHidden();
+
+	scenario.backend.failNext('save_campaign', 'Could not save the campaign: disk full');
+	await addGoal();
+	await expect(error).toBeInViewport({ ratio: 1 });
+	await shot('manual-not-saved-panel-closed');
+	// The panel takes it over, so it is told once.
+	await page.getByRole('button', { name: 'Plan panel', exact: true }).click();
+	await expect(plan.panel.getByRole('alert')).toContainText('disk full');
+	await expect(error).toHaveCount(1);
+	await page.getByRole('button', { name: 'Close plan panel' }).click();
+	await expect(error).toBeVisible();
+
+	await addGoal();
+	await expect.poll(() => scenario.stored('By hand').goals).toEqual([TORCH, RING]);
+	await expect(error).toHaveCount(0);
+});

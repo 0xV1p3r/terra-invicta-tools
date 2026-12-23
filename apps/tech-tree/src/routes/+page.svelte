@@ -9,6 +9,7 @@
 	import { api, mockMode, type ExtractArgs, type TreeGraph } from '#lib/api.ts';
 	import { campaign } from '#lib/campaign.svelte.ts';
 	import { dataRevision, onDataChanged } from '#lib/data.svelte.ts';
+	import CampaignError from '#lib/components/plan/CampaignError.svelte';
 	import GoalDialog from '#lib/components/plan/GoalDialog.svelte';
 	import PlanEmpty from '#lib/components/plan/PlanEmpty.svelte';
 	import PlanPanel from '#lib/components/plan/PlanPanel.svelte';
@@ -315,6 +316,8 @@
 				<GoalDialog />
 				<AppUpdateNotice />
 				<UpdateNotice {extract} />
+				<!-- Research can be planned from the tree and the details panel without the plan panel. -->
+				{#if app.planning && !planUi.panelOpen}<CampaignError />{/if}
 				<div class="flex min-h-0 flex-1">
 					{#if app.planning && planUi.panelOpen}
 						<div class="w-80 shrink-0">
