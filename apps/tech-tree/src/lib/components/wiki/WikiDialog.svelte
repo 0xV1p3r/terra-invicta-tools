@@ -61,6 +61,10 @@
 	let entriesRetry = $state(0);
 	let searchRetry = $state(0);
 	let cursor = $state(0);
+	let listViewport = $state<HTMLElement | null>(null);
+	let pageViewport = $state<HTMLElement | null>(null);
+	/** The entity on the page, once loaded. */
+	let shown = $state.raw<EntityRef | null>(null);
 	const global = $derived(!!query.trim());
 	const browsing = $derived(global || !!wiki.template);
 	const groups = $derived([
@@ -163,7 +167,12 @@
 		error = '';
 		cursor = 0;
 		api
-			.getWikiEntries(scope, template, spoiler, { filter: text, offset: 0, limit: PAGE })
+			.getWikiEntries(scope, template, spoiler, {
+				filter: text,
+				offset: 0,
+				// A reload (e.g. on reopening the wiki) keeps the pages loaded before.
+				limit: untrack(() => Math.max(PAGE, entries.length))
+			})
 			.then(
 				(page) => {
 					if (id !== generation) return;
@@ -246,6 +255,35 @@
 		void wiki.section?.spoiler;
 		filter = '';
 	});
+	/**
+	 * Closing the wiki unmounts its columns: remembers how far one was scrolled, and scrolls back
+	 * once the same `contents` show again (null while they load).
+	 */
+	function keepScroll(viewport: () => HTMLElement | null, contents: () => string | null) {
+		let kept = { contents: '', top: 0 };
+		$effect(() => {
+			const el = viewport();
+			const id = contents();
+			if (!el || id === null) return;
+			// Images load after the text: they must not move a restored position.
+			el.style.setProperty('overflow-anchor', 'none');
+			const keep = () => (kept = { contents: id, top: el.scrollTop });
+			if (kept.contents === id) el.scrollTop = kept.top;
+			else keep();
+			el.addEventListener('scroll', keep, { passive: true });
+			return () => el.removeEventListener('scroll', keep);
+		});
+	}
+	// After the effects above, which drop the entries and hits of another section or query.
+	keepScroll(
+		() => listViewport,
+		() =>
+			matching.length ? JSON.stringify(global ? query.trim() : [wiki.section, appliedFilter]) : null
+	);
+	keepScroll(
+		() => pageViewport,
+		() => (shown && shown.key === wiki.selected ? shown.key : null)
+	);
 	function openEntity(entity: EntityRef) {
 		if (!entity.spoiler || settings.wikiSpoilers) wiki.openEntity(entity.key, !!entity.spoiler);
 	}
@@ -452,7 +490,7 @@
 							aria-label="Filter entries"
 						/>{/if}
 				</div>
-				<ScrollArea class="min-h-0 flex-1">
+				<ScrollArea class="min-h-0 flex-1" bind:viewportRef={listViewport}>
 					<Card.Content class="flex flex-col gap-1 p-2">
 						{#if global ? searching : loading && !entries.length}<Skeleton
 								class="h-24 w-full"
@@ -572,9 +610,9 @@
 							In tech tree
 						</Button>{/if}
 				</div>
-				<ScrollArea class="min-h-0 flex-1">
+				<ScrollArea class="min-h-0 flex-1" bind:viewportRef={pageViewport}>
 					<Card.Content class="p-5">
-						{#if wiki.selected}<EntityView entityKey={wiki.selected} inWiki />{:else}<div
+						{#if wiki.selected}<EntityView entityKey={wiki.selected} inWiki bind:shown />{:else}<div
 								class="flex flex-col items-center gap-3 py-16 text-center text-sm text-muted-foreground"
 							>
 								<BookOpen class="size-8 opacity-50" aria-hidden="true" />

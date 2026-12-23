@@ -38,6 +38,7 @@
 		UNLOCK_LABELS
 	} from '#lib/format.ts';
 	import { campaign } from '#lib/campaign.svelte.ts';
+	import GoalAction from '#lib/components/plan/GoalAction.svelte';
 	import ResearchPlanActions from '#lib/components/plan/ResearchPlanActions.svelte';
 	import { app } from '#lib/state.svelte.ts';
 	import EffectItem from './EffectItem.svelte';
@@ -383,6 +384,14 @@
 		{/if}
 		{#if research && !inWiki && app.planning}
 			<ResearchPlanActions {entity} {repeatable} />
+		{:else if research && inWiki}
+			{#key entity.key}
+				<GoalAction
+					goals={[{ key: entity.key, name: entity.name, repeatable }]}
+					origin={{ label: 'wiki', reopen: () => (wiki.open = true) }}
+					onviewplan={() => (wiki.open = false)}
+				/>
+			{/key}
 		{/if}
 		{#if detail.researchCost != null || detail.totalCost != null}
 			<dl class="mt-4 grid grid-cols-2 divide-x overflow-hidden rounded-lg border">

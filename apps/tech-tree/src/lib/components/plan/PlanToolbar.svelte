@@ -2,6 +2,8 @@
 	// Toolbar groups of the plan page: the campaign menu (pick, create, import, link a save, undo
 	// its update, rename, delete), "Update from save" for imported campaigns, and the "Completed"
 	// filter of the full tree.
+	import { onDestroy } from 'svelte';
+	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import CircleCheck from '@lucide/svelte/icons/circle-check';
 	import FileInput from '@lucide/svelte/icons/file-input';
@@ -40,6 +42,9 @@
 		].join(' · ');
 	const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
+	// The way back lasts until the plan page is left.
+	onDestroy(() => (planUi.origin = null));
+
 	/** Completed research of the active campaign: shown, or hidden/dimmed per the filter mode. */
 	const completedTip = $derived(
 		settings.showCompleted
@@ -48,6 +53,16 @@
 	);
 </script>
 
+{#if planUi.origin}
+	<Button
+		variant="ghost"
+		size="sm"
+		class="{pillItem} gap-1.5 font-normal"
+		onclick={() => planUi.goBack()}
+	>
+		<ArrowLeft /> Back to {planUi.origin.label}
+	</Button>
+{/if}
 <Pill aria-label="Campaign">
 	<DropdownMenu.Root>
 		<Tip

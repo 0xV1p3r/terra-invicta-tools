@@ -9,6 +9,7 @@
 	import { api, mockMode, type ExtractArgs, type TreeGraph } from '#lib/api.ts';
 	import { campaign } from '#lib/campaign.svelte.ts';
 	import { dataRevision, onDataChanged } from '#lib/data.svelte.ts';
+	import GoalDialog from '#lib/components/plan/GoalDialog.svelte';
 	import PlanEmpty from '#lib/components/plan/PlanEmpty.svelte';
 	import PlanPanel from '#lib/components/plan/PlanPanel.svelte';
 	import PlanToolbar from '#lib/components/plan/PlanToolbar.svelte';
@@ -293,6 +294,7 @@
 						</Tip>
 					</Pill>
 				</div>
+				<GoalDialog />
 				<AppUpdateNotice />
 				<UpdateNotice {extract} />
 				<div class="flex min-h-0 flex-1">

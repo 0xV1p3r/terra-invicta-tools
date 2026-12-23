@@ -14,11 +14,14 @@
 
 	let {
 		open = $bindable(false),
-		renaming = null
+		renaming = null,
+		oncreate
 	}: {
 		open?: boolean;
 		/** Campaign to rename; null = create a new one. */
 		renaming?: Campaign | null;
+		/** A campaign was created (and made the active one). */
+		oncreate?: (created: Campaign) => void;
 	} = $props();
 
 	const id = $props.id();
@@ -60,8 +63,10 @@
 			open = false;
 		} else {
 			const saved = await campaign.create(name.trim(), scenario, faction);
-			if (saved) open = false;
-			else error = campaign.error ?? 'Could not create the campaign.';
+			if (saved) {
+				open = false;
+				oncreate?.(saved);
+			} else error = campaign.error ?? 'Could not create the campaign.';
 		}
 		saving = false;
 	}

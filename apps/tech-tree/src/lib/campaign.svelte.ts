@@ -4,6 +4,7 @@
 import { api, type Campaign, type EntityKey, type PlanResult } from '#lib/api.ts';
 import { CampaignEdits, type Edit } from '#lib/campaign-edits.ts';
 import { dataRevision } from '#lib/data.svelte.ts';
+import { canAdd, checkGoals, type GoalCheck } from '#lib/goals.ts';
 import { planInputKey, PlanView, type PlanActions } from '#lib/plan-view.ts';
 import { chosenScope } from '#lib/scope.svelte.ts';
 
@@ -31,6 +32,10 @@ export interface PendingUnmark {
 }
 
 export const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+function gone(): never {
+	throw new Error('This campaign no longer exists.');
+}
 
 class CampaignState {
 	/** Saved campaigns, most recently saved first (null until loaded). */
@@ -228,12 +233,37 @@ class CampaignState {
 		return this.edit(this.activeId, (c) => api.planSetCount(lang, c, key, n));
 	}
 
-	addGoal(key: EntityKey) {
-		return this.edit(this.activeId, (c) => {
-			if (c.goals.includes(key)) return null;
-			c.goals.push(key);
+	/** Add a goal to the active campaign (see `addGoals`); errors go to `error`. */
+	async addGoal(key: EntityKey) {
+		const id = this.activeId;
+		if (id) await this.call(() => this.addGoals(id, [key]));
+	}
+
+	/**
+	 * Add research to the end of campaign `id`'s goals, in the order given, as one edit: all of it
+	 * or, if any can't be researched there, none. What is planned or researched already is left
+	 * out. Resolves with the check the edit was made on (it was saved if `canAdd(check)`).
+	 * Rejects when the campaign is gone or saving fails.
+	 */
+	async addGoals(id: string, keys: readonly EntityKey[]): Promise<GoalCheck> {
+		let check: GoalCheck | null = null;
+		await this.edits.edit(id, async (c) => {
+			check = await this.check(c, keys);
+			if (!canAdd(check)) return null;
+			c.goals.push(...check.add);
 			return c;
 		});
+		return check ?? gone();
+	}
+
+	/** Where research stands in campaign `id`, once its queued edits are saved. Changes nothing. */
+	async checkGoals(id: string, keys: readonly EntityKey[]): Promise<GoalCheck> {
+		return this.check((await this.settled(id)) ?? gone(), keys);
+	}
+
+	private async check(c: Campaign, keys: readonly EntityKey[]): Promise<GoalCheck> {
+		const plan = await api.getPlan(chosenScope.current.lang, c);
+		return checkGoals(keys, plan.status, c.goals);
 	}
 
 	removeGoal(key: EntityKey) {

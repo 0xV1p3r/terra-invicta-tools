@@ -9,13 +9,13 @@
 	import Plus from '@lucide/svelte/icons/plus';
 	import Target from '@lucide/svelte/icons/target';
 	import Undo2 from '@lucide/svelte/icons/undo-2';
-	import X from '@lucide/svelte/icons/x';
 	import type { EntityRef } from '#lib/api.ts';
 	import { campaign, type PendingUnmark } from '#lib/campaign.svelte.ts';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { readableKey } from '#lib/format.ts';
 	import { sectionHeading } from '#lib/components/styles.ts';
+	import GoalButton from './GoalButton.svelte';
 	import { STATUS_ICONS } from './plan-ui.svelte.ts';
 
 	let { entity, repeatable = false }: { entity: EntityRef; repeatable?: boolean } = $props();
@@ -166,26 +166,13 @@
 				{/if}
 			{/if}
 		{/if}
-		{#if actions.goal}
-			<Button
-				variant="outline"
-				size="sm"
+		{#if actions.goal || actions.canAddGoal}
+			<GoalButton
+				keys={[entity.key]}
 				class={action}
 				disabled={busy}
-				onclick={() => run(() => campaign.removeGoal(entity.key))}
-			>
-				<X /> Remove goal
-			</Button>
-		{:else if actions.canAddGoal}
-			<Button
-				variant="outline"
-				size="sm"
-				class={action}
-				disabled={busy}
-				onclick={() => run(() => campaign.addGoal(entity.key))}
-			>
-				<Target /> Add goal
-			</Button>
+				onerror={(e) => (campaign.error = e)}
+			/>
 		{/if}
 	</div>
 </section>
