@@ -43,7 +43,7 @@ fn had_parse_errors(dir: &Path) -> bool {
 /// Advisory lock on `<data_dir>/.lock`, held while builds or `index.json` are changed, so two
 /// processes (e.g. the CLI and the desktop app) never write the same data folder at once.
 pub struct DataDirLock {
-    _file: std::fs::File,
+    file: std::fs::File,
     dir: PathBuf,
 }
 
@@ -59,7 +59,7 @@ impl DataDirLock {
             .map_err(|e| io_error(&path, e))?;
         match file.try_lock() {
             Ok(()) => Ok(Self {
-                _file: file,
+                file,
                 dir: data_dir.to_path_buf(),
             }),
             Err(std::fs::TryLockError::WouldBlock) => Err(Error::Other(format!(
@@ -72,6 +72,14 @@ impl DataDirLock {
 
     pub fn write_index(&self) -> Result<()> {
         write_index(&self.dir)
+    }
+}
+
+impl Drop for DataDirLock {
+    /// Closing the file is not enough: a child process being spawned by another thread holds a
+    /// copy of the descriptor until it execs, which would keep the folder locked.
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
     }
 }
 
@@ -480,4 +488,20 @@ fn extract_images(run: &mut Run<'_>, install: &GameInstall, opts: &ExtractOption
     let index = object(index);
     write_json(&out_dir.join("index.json"), &index, false)?;
     Ok(index)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropping_the_lock_releases_it_despite_inherited_descriptors() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lock = DataDirLock::acquire(tmp.path()).unwrap();
+        // Shares the open file like the copy a forked child holds.
+        let _inherited = lock.file.try_clone().unwrap();
+        assert!(DataDirLock::acquire(tmp.path()).is_err());
+        drop(lock);
+        assert!(DataDirLock::acquire(tmp.path()).is_ok());
+    }
 }
