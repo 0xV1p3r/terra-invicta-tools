@@ -12,12 +12,17 @@ class WikiState {
 		this.spoilers = {};
 	}
 	open = $state(false);
-	section = $state<{ template: string; spoiler: boolean } | null>(null);
+	filter = $state('');
+	private currentSection = $state<{ template: string; spoiler: boolean } | null>(null);
 	get template() {
 		return this.section?.template ?? null;
 	}
-	set template(template: string | null) {
-		this.section = template ? { template, spoiler: false } : null;
+	get section() {
+		return this.currentSection;
+	}
+	set section(value: { template: string; spoiler: boolean } | null) {
+		this.currentSection = value;
+		this.filter = '';
 	}
 	spoilers = $state<Record<string, boolean>>({});
 	hideSpoilers() {

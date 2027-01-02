@@ -99,10 +99,13 @@ pub struct Save {
     pub finished_one_time_projects: Vec<String>,
     /// Projects unlocked for the faction (the authority on project availability).
     pub available_projects: Vec<String>,
-    /// Projects whose unlock roll failed.
-    pub missed_projects: Vec<String>,
-    /// Projects waiting on an unlock roll.
-    pub pending_projects: Vec<String>,
+    /// Projects whose unlock roll failed; the game may roll again. `None` if the save lacks the list.
+    pub missed_projects: Option<Vec<String>>,
+    /// Projects waiting to unlock. `None` if the save lacks the list.
+    pub pending_projects: Option<Vec<String>>,
+    /// The campaign option to show the player which projects are pending or missed
+    /// (`showTriggeredProjects`). `None` if absent.
+    pub shows_triggered_projects: Option<bool>,
     pub tech_slots: Vec<TechSlot>,
     pub project_slots: Vec<ProjectSlot>,
     /// End-game techs completed per category (`None` in old saves).
@@ -255,8 +258,8 @@ struct FactionState {
     template_name: String,
     finished_project_names: Vec<String>,
     available_project_names: Vec<String>,
-    missed_projects: Vec<String>,
-    active_project_triggers: Vec<Trigger>,
+    missed_projects: Option<Vec<String>>,
+    active_project_triggers: Option<Vec<Trigger>>,
     current_project_progress: Vec<ProjectProgress>,
     org_project_slot_unlocked: bool,
     hab_project_slot_unlocked: bool,
@@ -316,6 +319,7 @@ struct GlobalValues {
 #[serde(rename_all = "camelCase", default)]
 struct Customizations {
     research_speed_multiplier: Option<f64>,
+    show_triggered_projects: Option<bool>,
 }
 
 fn extract(root: &Root<'_>) -> Result<Save> {
@@ -384,6 +388,7 @@ fn extract(root: &Root<'_>) -> Result<Save> {
         Some(s) => (s, false),
         None => (LEGACY_SCENARIO.to_string(), true),
     };
+    let customizations = values.scenario_customizations.unwrap_or_default();
     Ok(Save {
         faction: faction.template_name,
         scenario,
@@ -392,10 +397,7 @@ fn extract(root: &Root<'_>) -> Result<Save> {
         campaign_start_version: values.campaign_start_version,
         save_version: values.latest_save_version,
         campaign_started: values.real_world_campaign_start,
-        research_speed: values
-            .scenario_customizations
-            .and_then(|c| c.research_speed_multiplier)
-            .filter(|s| s.is_finite() && *s > 0.0),
+        research_speed: customizations.research_speed_multiplier.filter(|s| s.is_finite() && *s > 0.0),
         modded: values.modding_active || values.modding_used_anytime,
         finished_techs: research.finished_techs_names,
         finished_projects: faction.finished_project_names,
@@ -404,10 +406,8 @@ fn extract(root: &Root<'_>) -> Result<Save> {
         missed_projects: faction.missed_projects,
         pending_projects: faction
             .active_project_triggers
-            .into_iter()
-            .map(|t| t.project_template_name)
-            .filter(|n| !n.is_empty())
-            .collect(),
+            .map(|triggers| triggers.into_iter().map(|t| t.project_template_name).filter(|n| !n.is_empty()).collect()),
+        shows_triggered_projects: customizations.show_triggered_projects,
         tech_slots,
         project_slots,
         end_game_completions: research.end_game_techs_completed_by_category,
@@ -489,8 +489,9 @@ mod tests {
             assert_eq!(s.finished_techs, ["TechA", "TechB"]);
             assert_eq!(s.finished_projects, ["Project_A", "Project_R", "Project_R"]);
             assert_eq!(s.available_projects, ["Project_B", "Project_R"]);
-            assert_eq!(s.missed_projects, ["Project_M"]);
-            assert_eq!(s.pending_projects, ["Project_T"]);
+            assert_eq!(s.missed_projects.unwrap(), ["Project_M"]);
+            assert_eq!(s.pending_projects.unwrap(), ["Project_T"]);
+            assert_eq!(s.shows_triggered_projects, None);
             assert_eq!(
                 s.tech_slots,
                 [TechSlot {
@@ -509,6 +510,28 @@ mod tests {
     fn old_saves_fall_back_to_the_legacy_scenario() {
         let s = parse(doc("", "").as_bytes()).unwrap();
         assert_eq!((s.scenario.as_str(), s.scenario_inferred), (LEGACY_SCENARIO, true));
+    }
+
+    #[test]
+    fn discovery_lists_are_unknown_when_absent_and_known_when_empty() {
+        let text = doc("", "");
+        let missed = r#""missedProjects": ["Project_M"],"#;
+        let pending = r#""activeProjectTriggers": [{"projectTemplateName": "Project_T", "monthlyTriggerValue": 0.5}],"#;
+        assert!(text.contains(missed) && text.contains(pending));
+        let read = |missed_now: &str, pending_now: &str| {
+            let s = parse(text.replace(missed, missed_now).replace(pending, pending_now).as_bytes()).unwrap();
+            (s.missed_projects, s.pending_projects)
+        };
+        assert_eq!(read("", ""), (None, None));
+        assert_eq!(read(r#""missedProjects": null,"#, r#""activeProjectTriggers": null,"#), (None, None));
+        let empty = read(r#""missedProjects": [],"#, r#""activeProjectTriggers": [],"#);
+        assert_eq!(empty, (Some(vec![]), Some(vec![])));
+
+        for shown in [true, false] {
+            let option = format!(r#""researchSpeedMultiplier": 2.0, "showTriggeredProjects": {shown}"#);
+            let s = parse(text.replace(r#""researchSpeedMultiplier": 2.0"#, &option).as_bytes()).unwrap();
+            assert_eq!((s.shows_triggered_projects, s.research_speed), (Some(shown), Some(2.0)));
+        }
     }
 
     #[test]

@@ -11,6 +11,8 @@
 //! * `properties` – filterable tech/project properties (effects, unlocks)
 //! * `assets`   – `tiasset://` protocol for images
 //! * `campaigns` – saved campaigns and importing game saves
+//! * `equipment` – comparison tables of ship parts and hab modules, and planning their research
+//! * `save_update` – previewing a campaign's update from a save and its undo, recent saves
 //! * `plan`     – a campaign's research plan (`CampaignPlan`)
 //! * `extraction` – in-app extraction with `ti-extract`, game detection, deleting builds
 //! * `fixtures` – (test only) writes mock JSON for browser-based UI work
@@ -18,8 +20,10 @@
 mod assets;
 mod campaigns;
 mod commands;
+mod discovery;
 mod dto;
 mod effects;
+mod equipment;
 mod error;
 mod extraction;
 #[cfg(test)]
@@ -28,6 +32,7 @@ mod layout;
 mod plan;
 mod properties;
 mod refs;
+mod save_update;
 mod scope;
 mod spoilers;
 mod state;
@@ -293,16 +298,35 @@ async fn plan_unmark(state: State<'_, AppState>, lang: String, campaign: Campaig
     run_blocking(state, move |b| CampaignPlan::open(b, &lang, &campaign)?.unmark(&key, &confirmed)).await
 }
 
-/// The game's save folder, if found (for the file picker).
+/// The folder to look for saves in: that of the campaign's linked save if it still exists, else
+/// the game's save folder, if found.
 #[tauri::command]
-async fn default_save_dir() -> CmdResult<Option<String>> {
-    spawn(|| Ok(campaigns::default_save_dir())).await
+async fn save_dir(linked: Option<String>) -> CmdResult<Option<String>> {
+    spawn(move || Ok(save_update::save_dir(linked.as_deref()))).await
 }
 
-/// The campaign as of a game save: `into` updated from it, or a new one. Not saved yet.
+/// A new campaign from a game save. Not saved yet.
 #[tauri::command]
-async fn import_save(state: State<'_, AppState>, lang: String, path: String, into: Option<Campaign>) -> CmdResult<Campaign> {
-    run_blocking(state, move |b| campaigns::import_save(b, &lang, &path, into)).await
+async fn import_save(state: State<'_, AppState>, lang: String, path: String) -> CmdResult<Campaign> {
+    run_blocking(state, move |b| campaigns::import_save(b, &lang, &path)).await
+}
+
+/// What updating `campaign` from the save at `path` would change, with the updated campaign.
+#[tauri::command]
+async fn preview_save(state: State<'_, AppState>, lang: String, path: String, campaign: Campaign) -> CmdResult<ResearchPreview> {
+    run_blocking(state, move |b| save_update::preview_save(b, &lang, &path, &campaign)).await
+}
+
+/// What undoing `campaign`'s last update from a save would change, with the restored campaign.
+#[tauri::command]
+async fn preview_undo(state: State<'_, AppState>, lang: String, campaign: Campaign) -> CmdResult<ResearchPreview> {
+    run_blocking(state, move |b| save_update::preview_undo(b, &lang, &campaign)).await
+}
+
+/// The latest saves in `dir`, each read to see whether it can update `campaign`.
+#[tauri::command]
+async fn recent_saves(state: State<'_, AppState>, dir: String, campaign: Campaign) -> CmdResult<Vec<SaveCandidate>> {
+    run_blocking(state, move |b| save_update::recent_saves(b, std::path::Path::new(&dir), &campaign)).await
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -358,8 +382,13 @@ pub fn run() {
             plan_mark,
             plan_set_count,
             plan_unmark,
-            default_save_dir,
-            import_save
+            save_dir,
+            import_save,
+            preview_save,
+            preview_undo,
+            recent_saves,
+            equipment::get_equipment,
+            equipment::preview_goals
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

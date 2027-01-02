@@ -567,3 +567,100 @@ fn scenario_space_bodies_use_their_variant() {
         assert_eq!(devana, if tagged("PostApoc") { "101742 Mokosh" } else { "101742 Devana" }, "{}", s.data_name);
     }
 }
+
+#[test]
+fn every_plan_satisfies_prerequisites_in_order() {
+    use std::collections::HashSet;
+    use ti_data::{Planner, Progress};
+
+    let ds = data_or_skip!();
+    for scenario in ds.scenarios() {
+        let scope = Scope::scenario(scenario.idx);
+        let all = ds.view(scope);
+        for scope in std::iter::once(scope).chain(all.entities(model::FACTION).map(|id| scope.with_faction(id))) {
+            let view = ds.view(scope);
+            let graph = view.research_graph();
+            let empty = Progress::new();
+            let planner = Planner::new(&view, &empty);
+            for &goal in graph.nodes() {
+                let plan = planner.plan(&[goal], &Default::default());
+                if !graph.is_obtainable(goal) {
+                    assert_eq!(plan.unreachable, [goal]);
+                    assert!(plan.steps.is_empty());
+                    continue;
+                }
+                assert_eq!(plan.steps.last(), Some(&goal));
+                let mut done = HashSet::new();
+                for step in plan.steps {
+                    for group in graph.requirements(step) {
+                        assert!(
+                            group.options.iter().any(|id| done.contains(id)),
+                            "{scope:?}: {goal:?} missing prerequisite for {step:?}"
+                        );
+                    }
+                    assert!(done.insert(step), "{scope:?}: {goal:?} repeats {step:?}");
+                }
+            }
+        }
+    }
+}
+
+/// The equipment formulas against the numbers the game's authors wrote into the files.
+#[test]
+fn equipment_tables_agree_with_the_records() {
+    use ti_data::equipment::{Cell, EquipmentCategory, EquipmentUnlock, UnknownReason, parse_grouped_number};
+    let ds = data_or_skip!();
+    let texts = Texts::load(ds, "en").unwrap();
+    let modern = Scope::scenario(ds.scenario_by_name("ModernScenario").unwrap().idx);
+    let view = ds.view(modern);
+    let table = |category| view.equipment(&texts, category, &|_| true);
+    let close = |a: f64, b: f64| (a - b).abs() <= 0.011 * b.abs() + 0.001;
+
+    let drives = table(EquipmentCategory::Drive);
+    assert!(drives.rows.len() > 80);
+    let mut grouped = 0;
+    for v in drives.rows.iter().flat_map(|r| &r.variants) {
+        let record = view.record(v.id).unwrap();
+        let listed = |field: &str| record[field].as_str().unwrap();
+        let cell = |key| v.cells[drives.column(key).unwrap()].value().unwrap();
+        assert_eq!(cell("thrust"), record["thrust_N"].as_f64().unwrap());
+        assert!(
+            close(cell("thrustPower"), parse_grouped_number(listed("thrustRating_GW")).unwrap()),
+            "{}",
+            v.key
+        );
+        // The file lists a demand for pulse drives; the game's code sets it to 0.
+        let power = cell("requiredPower");
+        if record["driveClassification"] == "Fission_Pulse" {
+            assert_eq!(power, 0.0);
+        } else {
+            assert!(close(power, parse_grouped_number(listed("req power")).unwrap()), "{}", v.key);
+            grouped += usize::from(listed("req power").contains(','));
+        }
+    }
+    assert!(grouped > 50, "only {grouped} grouped numbers");
+
+    for row in &table(EquipmentCategory::Armor).rows {
+        let record = view.record(row.id).unwrap();
+        let half = record["xRayHalfValue_cm"].as_f64().unwrap();
+        let t = table(EquipmentCategory::Armor);
+        let cell = |key| t.cell(row, key, None).unwrap().value().unwrap();
+        assert!((cell("xRayHalving") * cell("thicknessPerPoint") / half - 1.0).abs() < 0.02, "{}", row.key);
+    }
+
+    for category in EquipmentCategory::ALL {
+        let t = table(category);
+        assert!(!t.rows.is_empty(), "{category:?}");
+        for row in &t.rows {
+            assert!(!matches!(row.unlock, EquipmentUnlock::Unknown(_)), "{}: {:?}", row.key, row.unlock);
+        }
+        // A column nobody has a value for is a misspelt field.
+        for (i, c) in t.columns.iter().enumerate() {
+            assert!(t.rows.iter().any(|r| matches!(r.cells[i], Cell::Value(_))), "{category:?} {}", c.key);
+        }
+    }
+    let laser = ds.find("TILaserWeaponTemplate", "T1BaseIRLaser").unwrap();
+    assert_eq!(view.equipment_unlock(laser), Some(EquipmentUnlock::Unknown(UnknownReason::DefenseMount)));
+    let steel = ds.find("TIShipArmorTemplate", "SteelArmor").unwrap();
+    assert_eq!(view.equipment_unlock(steel), Some(EquipmentUnlock::Starting));
+}

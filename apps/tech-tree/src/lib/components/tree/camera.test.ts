@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { Camera, MAX_ZOOM, MIN_ZOOM } from './camera';
+import { Camera, MAX_ZOOM, MIN_ZOOM, viewToRemember } from './camera';
 
 beforeEach(() => vi.stubGlobal('cancelAnimationFrame', vi.fn()));
 afterEach(() => vi.unstubAllGlobals());
@@ -58,4 +58,15 @@ it('uses a readable width fit for a very tall tree', () => {
 	c.set(c.fitted({ x: 0, y: 0, width: 500, height: 100000 }));
 	expect(c.zoom).toBe(1);
 	expect(c.toWorld(500, 400).y).toBe(50000);
+});
+
+it('fits the first goal of an empty plan, and returns to where the user left a graph', () => {
+	const c = new Camera();
+	c.set({ x: -4000, y: 900, zoom: 0.3 });
+	// The empty path only had the camera of the graph shown before it.
+	expect(viewToRemember(0, true, c)).toBeNull();
+	expect(viewToRemember(0, false, c)).toBeNull();
+	expect(viewToRemember(2, true, c)).toEqual({ x: -4000, y: 900, zoom: 0.3 });
+	// Left before the camera was placed on it: what was remembered stays.
+	expect(viewToRemember(2, false, c)).toBeUndefined();
 });

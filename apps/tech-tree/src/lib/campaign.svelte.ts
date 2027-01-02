@@ -4,6 +4,7 @@
 import { api, type Campaign, type EntityKey, type PlanResult } from '#lib/api.ts';
 import { CampaignEdits, type Edit } from '#lib/campaign-edits.ts';
 import { dataRevision } from '#lib/data.svelte.ts';
+import { canAdd, checkGoals, type GoalCheck } from '#lib/goals.ts';
 import { planInputKey, PlanView, type PlanActions } from '#lib/plan-view.ts';
 import { chosenScope } from '#lib/scope.svelte.ts';
 
@@ -30,7 +31,11 @@ export interface PendingUnmark {
 	lost: EntityKey[];
 }
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+export const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+function gone(): never {
+	throw new Error('This campaign no longer exists.');
+}
 
 class CampaignState {
 	/** Saved campaigns, most recently saved first (null until loaded). */
@@ -42,7 +47,22 @@ class CampaignState {
 	/** `planInput` the plan was computed for. */
 	private planKey = $state<string | null>(null);
 	loading = $state(false);
-	error = $state<string | null>(null);
+	/** Why the last action (an edit, import, …) failed; kept until the next one or a dismissal. */
+	private actionError = $state<string | null>(null);
+	/** Why the plan could not be loaded; gone once it loads. */
+	private planError = $state<string | null>(null);
+
+	/**
+	 * What to tell the user went wrong. A failed write also refetches the plan (the campaign goes
+	 * back to what it was), so loading a plan must not clear the error of an action.
+	 */
+	get error(): string | null {
+		return this.actionError ?? this.planError;
+	}
+	set error(error: string | null) {
+		this.actionError = error;
+		this.planError = null;
+	}
 
 	/**
 	 * The active campaign's plan as the views show it (statuses, steps, goals, labels); empty
@@ -92,7 +112,7 @@ class CampaignState {
 			if (this.activeId && !this.active) this.activate(null);
 		} catch (e) {
 			this.list = [];
-			this.error = message(e);
+			this.actionError = message(e);
 		}
 	}
 
@@ -101,6 +121,7 @@ class CampaignState {
 		this.activeId = id;
 		this.plan = null;
 		this.planKey = null;
+		this.error = null;
 		try {
 			if (id) localStorage.setItem(ACTIVE_KEY, id);
 			else localStorage.removeItem(ACTIVE_KEY);
@@ -127,7 +148,7 @@ class CampaignState {
 
 	/** Pick a save file (starting in the game's save folder) and import it into a new campaign. */
 	async importSaveFile() {
-		const dir = await api.defaultSaveDir().catch(() => null);
+		const dir = await api.saveDir().catch(() => null);
 		const path = await this.call(() =>
 			api.pickSaveFile('Import a Terra Invicta save', dir ?? undefined)
 		);
@@ -142,13 +163,32 @@ class CampaignState {
 		return saved;
 	}
 
+	/** Campaign `id` once its queued edits are saved (null: deleted). */
+	async settled(id: string): Promise<Campaign | null> {
+		let settled: Campaign | null = null;
+		await this.edits.edit(id, (c) => {
+			settled = c;
+			return null;
+		});
+		return settled;
+	}
+
 	/**
-	 * Replace the active campaign's research state with the save at `path` (default: the save
-	 * it was imported from); goals, choices and name stay.
+	 * Save a previewed campaign (see `ResearchPreview`), made with data revision `data`. Resolves
+	 * with false, changing nothing, if anything the preview was made from is no longer current:
+	 * the campaign was edited, deleted or switched away from, or other data loaded. The candidate
+	 * still has the `updated` of the campaign it was made from. Rejects if saving fails.
 	 */
-	updateFromSave(path = this.active?.save?.path) {
-		const lang = chosenScope.current.lang;
-		return path ? this.edit(this.activeId, (c) => api.importSave(lang, path, c)) : null;
+	async applyPreview(candidate: Campaign, data: number): Promise<boolean> {
+		this.actionError = null;
+		const saved = await this.edits.edit(candidate.id, (c) =>
+			c.updated === candidate.updated &&
+			this.activeId === candidate.id &&
+			dataRevision.current === data
+				? candidate
+				: null
+		);
+		return saved !== null;
 	}
 
 	rename(id: string, name: string) {
@@ -210,12 +250,38 @@ class CampaignState {
 		return this.edit(this.activeId, (c) => api.planSetCount(lang, c, key, n));
 	}
 
-	addGoal(key: EntityKey) {
-		return this.edit(this.activeId, (c) => {
-			if (c.goals.includes(key)) return null;
-			c.goals.push(key);
+	/** Add a goal to the active campaign (see `addGoals`); errors go to `error`. */
+	async addGoal(key: EntityKey) {
+		const id = this.activeId;
+		if (id) await this.call(() => this.addGoals(id, [key]));
+	}
+
+	/**
+	 * Add research to the end of campaign `id`'s goals, in the order given, as one edit: all of it
+	 * or, if any can't be researched there, none. What is planned or researched already is left
+	 * out. Resolves with the check the edit was made on (it was saved if `canAdd(check)`).
+	 * Rejects when the campaign is gone or saving fails.
+	 */
+	async addGoals(id: string, keys: readonly EntityKey[]): Promise<GoalCheck> {
+		this.actionError = null;
+		let check: GoalCheck | null = null;
+		await this.edits.edit(id, async (c) => {
+			check = await this.check(c, keys);
+			if (!canAdd(check)) return null;
+			c.goals.push(...check.add);
 			return c;
 		});
+		return check ?? gone();
+	}
+
+	/** Where research stands in campaign `id`, once its queued edits are saved. Changes nothing. */
+	async checkGoals(id: string, keys: readonly EntityKey[]): Promise<GoalCheck> {
+		return this.check((await this.settled(id)) ?? gone(), keys);
+	}
+
+	private async check(c: Campaign, keys: readonly EntityKey[]): Promise<GoalCheck> {
+		const plan = await api.getPlan(chosenScope.current.lang, c);
+		return checkGoals(keys, plan.status, c.goals);
 	}
 
 	removeGoal(key: EntityKey) {
@@ -286,11 +352,16 @@ class CampaignState {
 		return saved;
 	}
 
+	/**
+	 * Run an action; its error goes to `error`. Clears the error of an earlier one as it starts, not
+	 * as it succeeds: an edit queued behind a failing one must not hide that failure.
+	 */
 	private async call<T>(f: () => Promise<T>): Promise<T | null> {
+		this.actionError = null;
 		try {
 			return await f();
 		} catch (e) {
-			this.error = message(e);
+			this.actionError = message(e);
 			return null;
 		}
 	}
@@ -313,10 +384,10 @@ class CampaignState {
 			if (token === this.planToken) {
 				this.plan = plan;
 				this.planKey = key;
-				this.error = null;
+				this.planError = null;
 			}
 		} catch (e) {
-			if (token === this.planToken) this.error = message(e);
+			if (token === this.planToken) this.planError = message(e);
 		} finally {
 			if (token === this.planToken) this.loading = false;
 		}

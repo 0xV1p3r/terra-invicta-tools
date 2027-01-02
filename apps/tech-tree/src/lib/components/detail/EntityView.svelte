@@ -38,11 +38,13 @@
 		UNLOCK_LABELS
 	} from '#lib/format.ts';
 	import { campaign } from '#lib/campaign.svelte.ts';
+	import GoalAction from '#lib/components/plan/GoalAction.svelte';
 	import ResearchPlanActions from '#lib/components/plan/ResearchPlanActions.svelte';
 	import { app } from '#lib/state.svelte.ts';
 	import EffectItem from './EffectItem.svelte';
 	import EntityIcon from './EntityIcon.svelte';
 	import EntityLink from './EntityLink.svelte';
+	import { getSpoilerPolicy } from './navigation';
 	import StatBlock from './StatBlock.svelte';
 	import UnlockCard from './UnlockCard.svelte';
 
@@ -92,6 +94,9 @@
 		imageFailed = false;
 	});
 	const entity = $derived(detail?.entity ?? null);
+	const spoilersAllowed = getSpoilerPolicy();
+	/** A spoiler that may not be named here. */
+	const masked = $derived(!!entity?.spoiler && !spoilersAllowed());
 	const research = $derived(entity ? isResearch(entity.kind) : false);
 	const category = $derived(categoryInfo(entity?.category));
 	/**
@@ -168,8 +173,16 @@
 	}: { entityKey: EntityKey | null; inWiki?: boolean; shown?: EntityRef | null } = $props();
 	// Lets the host name the loaded entity (e.g. in a sticky header).
 	$effect(() => {
-		shown = entity;
+		shown = masked && !inWiki ? null : entity;
 	});
+	/** Names what failed to load. Without its details, only the plan tells whether it is a spoiler. */
+	function failedName(key: EntityKey) {
+		if (!inWiki && !spoilersAllowed()) {
+			if (!campaign.view.status(key)) return 'these details';
+			if (campaign.view.isHidden(key, false)) return campaign.view.name(key, false);
+		}
+		return names[key] ?? readableKey(key);
+	}
 	function treeAction(action: () => void) {
 		if (inWiki) wiki.open = false;
 		action();
@@ -222,7 +235,7 @@
 	<div class="flex items-start gap-3" role="alert">
 		<TriangleAlert class="mt-0.5 size-5 shrink-0 text-destructive" />
 		<div class="min-w-0 text-sm">
-			<p class="font-medium">Could not load {names[entityKey] ?? readableKey(entityKey)}</p>
+			<p class="font-medium">Could not load {failedName(entityKey)}</p>
 			<p class="mt-1 break-words text-muted-foreground">{error}</p>
 			<Button variant="outline" size="sm" class="mt-3" onclick={() => attempt++}>
 				<RotateCw /> Retry
@@ -243,7 +256,7 @@
 		<Skeleton class="h-4 w-5/6" />
 		<Skeleton class="h-4 w-2/3" />
 	</div>
-{:else if detail && entity && inWiki && entity.spoiler && !settings.wikiSpoilers}
+{:else if detail && entity && masked}
 	<SpoilerChip /><Button class="mt-4" onclick={() => (settings.wikiSpoilers = true)}>
 		Enable spoilers
 	</Button>
@@ -383,6 +396,14 @@
 		{/if}
 		{#if research && !inWiki && app.planning}
 			<ResearchPlanActions {entity} {repeatable} />
+		{:else if research && inWiki}
+			{#key entity.key}
+				<GoalAction
+					goals={[{ key: entity.key, name: entity.name, repeatable }]}
+					origin={{ label: 'wiki', reopen: () => (wiki.open = true) }}
+					onviewplan={() => (wiki.open = false)}
+				/>
+			{/key}
 		{/if}
 		{#if detail.researchCost != null || detail.totalCost != null}
 			<dl class="mt-4 grid grid-cols-2 divide-x overflow-hidden rounded-lg border">

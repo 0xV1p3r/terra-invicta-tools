@@ -18,9 +18,9 @@ export interface MapRenderState {
 	/** Label comets and asteroids too (zoomed in); they'd crowd out everything else. */
 	minorLabels: boolean;
 	/** Loaded body icons by key. */
-	icons: ReadonlyMap<EntityKey, ImageBitmap>;
+	icons: ReadonlyMap<EntityKey, ImageBitmap | null>;
 	/** Items shown although they fail the filters, because bodies inside them match (marked). */
-	gateways?: ReadonlySet<EntityKey> | null;
+	gateways?: ReadonlyMap<EntityKey, unknown> | null;
 	/** Screen rects (CSS px: x1, y1, x2, y2) covered by DOM overlays; no labels go there. */
 	reserved?: readonly (readonly [number, number, number, number])[];
 }
@@ -244,7 +244,7 @@ export function render(
 	const batches = new Map<string, MapItem[]>();
 	for (const it of scene.items) {
 		if (!it.onScreen || it.type === 'lagrange' || covered(it)) continue;
-		if (state.icons.has(it.key) && !dim(it)) continue;
+		if (state.icons.get(it.key) && !dim(it)) continue;
 		const key = (dim(it) ? 'd' : 'n') + it.color;
 		let list = batches.get(key);
 		if (!list) batches.set(key, (list = []));

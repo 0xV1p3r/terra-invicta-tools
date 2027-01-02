@@ -6,8 +6,9 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ti_data::{SaveResearch, model};
+use ti_save::Save;
 
-use crate::dto::{Campaign, Completion, SaveLink, SaveProgress, ScopeArgs};
+use crate::dto::{Campaign, Completion, ResearchSnapshot, SaveLink, SaveProgress, ScopeArgs};
 use crate::error::{CmdError, CmdResult};
 use crate::scope;
 use crate::state::Backend;
@@ -68,7 +69,8 @@ impl CampaignStore {
         if campaign.name.is_empty() {
             return Err(CmdError::msg("A campaign needs a name."));
         }
-        campaign.updated = now();
+        // The clock may stand still between quick saves, or be set back.
+        campaign.updated = now().max(campaign.updated.saturating_add(1));
         let fail = |e: std::io::Error| CmdError::msg(format!("Could not save the campaign to {}: {e}", dir.display()));
         std::fs::create_dir_all(dir).map_err(fail)?;
         let path = dir.join(format!("{}.json", campaign.id));
@@ -113,46 +115,40 @@ fn new_id(dir: &Path) -> String {
 
 // ---- save import ---------------------------------------------------------------
 
-/// The game's save folder, if found (Windows Documents or a Steam Proton prefix).
-pub fn default_save_dir() -> Option<String> {
-    ti_extract::find_save_dir().map(|d| d.to_string_lossy().into_owned())
-}
-
-/// The campaign as of the save at `path`: `into` (when given) updated with the save's research
-/// state, keeping its name, goals and picks, or a new campaign named after the faction and date.
-/// The result is not saved yet.
-pub fn import_save(b: &Backend, lang: &str, path: &str, into: Option<Campaign>) -> CmdResult<Campaign> {
-    let save = ti_save::read(Path::new(path)).map_err(|e| CmdError::msg(e.to_string()))?;
+/// The save at `path`, if its scenario and faction are in the loaded data.
+pub fn read_save(b: &Backend, path: &Path) -> CmdResult<Save> {
+    let save = ti_save::read(path).map_err(|e| match e {
+        ti_save::Error::Io { source, .. } if source.kind() == std::io::ErrorKind::NotFound => {
+            CmdError::msg(format!("There is no save at {} (moved or deleted?).", path.display()))
+        }
+        e => CmdError::msg(e.to_string()),
+    })?;
     if b.ds.scenario_by_name(&save.scenario).is_none() {
         return Err(CmdError::msg(format!(
             "The save's scenario {:?} is not in the loaded game data.",
             save.scenario
         )));
     }
-    let faction =
-        b.ds.find(model::FACTION, &save.faction)
-            .ok_or_else(|| CmdError::msg(format!("The save's faction {:?} is not in the loaded game data.", save.faction)))?;
-    if let Some(c) = &into
-        && (c.scenario != save.scenario || c.faction != save.faction)
-    {
-        return Err(CmdError::msg(format!(
-            "This save is a {} campaign as {}, not the campaign's {} as {}.",
-            save.scenario, save.faction, c.scenario, c.faction
-        )));
+    if b.ds.find(model::FACTION, &save.faction).is_none() {
+        return Err(CmdError::msg(format!("The save's faction {:?} is not in the loaded game data.", save.faction)));
     }
-    let view = b.ds.view(scope::resolve(
-        &b.ds,
-        &ScopeArgs {
-            scenario: Some(save.scenario.clone()),
-            faction: Some(save.faction.clone()),
-            lang: lang.into(),
-        },
-    )?);
-    let research = SaveResearch::new(&view, &save);
+    Ok(save)
+}
+
+/// In-game date of a save, `YYYY-MM-DD`.
+pub fn game_date(save: &Save) -> String {
     let d = save.game_date;
+    format!("{:04}-{:02}-{:02}", d.year, d.month, d.day)
+}
+
+/// The research state of `save` (read from `path`), with the link back to it.
+pub fn research_of(b: &Backend, lang: &str, path: &str, save: &Save) -> CmdResult<ResearchSnapshot> {
+    let view = b.ds.view(scope::resolve(&b.ds, &save_scope(lang, save))?);
+    let research = SaveResearch::new(&view, save);
+    let completed: Vec<Completion> = research.completed.into_iter().map(|(key, count)| Completion { key, count }).collect();
     let link = SaveLink {
         path: path.to_string(),
-        game_date: format!("{:04}-{:02}-{:02}", d.year, d.month, d.day),
+        game_date: game_date(save),
         save_version: save.save_version.clone(),
         research_speed: research.research_speed,
         scenario_inferred: save.scenario_inferred,
@@ -168,28 +164,51 @@ pub fn import_save(b: &Backend, lang: &str, path: &str, into: Option<Campaign>) 
             })
             .collect(),
         available: research.unlocked,
+        pending: research.discovery.pending.map(Vec::from_iter),
+        missed: research.discovery.missed.map(Vec::from_iter),
+        shows_discovery: research.discovery.shown,
+        completed: Some(completed.clone()),
+        campaign_started: save
+            .campaign_started
+            .map(|d| format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", d.year, d.month, d.day, d.hour, d.minute, d.second)),
     };
-    let mut campaign = into.unwrap_or_else(|| {
-        let texts = b.texts(lang).ok();
-        let faction_name = texts.map_or_else(|| save.faction.clone(), |t| view.name(&t, faction));
-        Campaign {
-            name: format!("{faction_name} {}", link.game_date),
-            scenario: save.scenario.clone(),
-            faction: save.faction.clone(),
-            ..Campaign::default()
-        }
-    });
-    campaign.completed = research.completed.into_iter().map(|(key, count)| Completion { key, count }).collect();
-    campaign.save = Some(link);
-    Ok(campaign)
+    Ok(ResearchSnapshot { completed, save: Some(link) })
+}
+
+fn save_scope(lang: &str, save: &Save) -> ScopeArgs {
+    ScopeArgs {
+        scenario: Some(save.scenario.clone()),
+        faction: Some(save.faction.clone()),
+        lang: lang.into(),
+    }
+}
+
+/// A new campaign from the save at `path`, named after the faction and date. Not saved yet.
+pub fn import_save(b: &Backend, lang: &str, path: &str) -> CmdResult<Campaign> {
+    let save = read_save(b, Path::new(path))?;
+    let research = research_of(b, lang, path, &save)?;
+    let view = b.ds.view(scope::resolve(&b.ds, &save_scope(lang, &save))?);
+    let faction_name = match (b.texts(lang), b.ds.find(model::FACTION, &save.faction)) {
+        (Ok(texts), Some(faction)) => view.name(&texts, faction),
+        _ => save.faction.clone(),
+    };
+    Ok(Campaign {
+        name: format!("{faction_name} {}", game_date(&save)),
+        scenario: save.scenario,
+        faction: save.faction,
+        completed: research.completed,
+        save: research.save,
+        ..Campaign::default()
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::commands::tests::backend;
-    use crate::dto::PlanStatus;
+    use crate::dto::{PlanStatus, PreviewKind};
     use crate::plan::CampaignPlan;
+    use crate::save_update::preview_save;
 
     #[test]
     fn store_round_trips_and_rejects_bad_ids() {
@@ -244,7 +263,7 @@ mod tests {
             return;
         };
         let path = path.to_string_lossy();
-        let mut c = import_save(&b, "en", &path, None).unwrap();
+        let mut c = import_save(&b, "en", &path).unwrap();
         assert_eq!((c.scenario.as_str(), c.faction.as_str()), ("2026Scenario", "ResistCouncil"));
         let link = c.save.clone().unwrap();
         assert_eq!(link.progress.len(), 8);
@@ -261,12 +280,13 @@ mod tests {
         assert!(plan.status.values().any(|s| *s == PlanStatus::NotUnlocked));
 
         // re-importing into the campaign keeps its goals; another faction's campaign is refused
-        let again = import_save(&b, "en", &path, Some(c.clone())).unwrap();
-        assert_eq!(again.goals, c.goals);
+        let again = preview_save(&b, "en", &path, &c).unwrap();
+        assert_eq!(again.candidate.goals, c.goals);
+        assert_eq!(again.kind, PreviewKind::Unchanged);
         let other = Campaign {
             faction: "HumanityFirstCouncil".into(),
             ..c
         };
-        assert!(import_save(&b, "en", &path, Some(other)).is_err());
+        assert!(preview_save(&b, "en", &path, &other).is_err());
     }
 }

@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import {
+	formatChange,
 	formatCost,
 	formatCostFull,
 	readableKey,
@@ -43,4 +44,8 @@ it('prefers player labels, then section names, then a plural fallback', () => {
 	expect(templateLabel('TIFooTemplate', 'Custom')).toBe('Custom');
 	expect(templateLabel('TIFooBarTemplate')).toBe('Foo Bars');
 	expect(templateLabel('TIPlayersTemplate')).toBe('Players');
+});
+
+it('signs cost changes and calls rounding noise none', () => {
+	expect([4500, -500, 0, -0.2].map(formatChange)).toEqual(['+4.5k', '−500', '±0', '±0']);
 });

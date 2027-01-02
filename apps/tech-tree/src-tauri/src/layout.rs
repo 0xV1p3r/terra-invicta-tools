@@ -114,11 +114,7 @@ pub fn route_grouped(n: usize, edges: &[LayoutEdge], costs: &[f64], groups: &[us
     let grouped = groups.len() == n && n > 0;
     let (column, segments, mut chains, group) = expand(&real_column, edges, if grouped { groups } else { &[] }, merge);
     let total = column.len();
-    let ncols = column.iter().max().map_or(0, |m| m + 1);
-    let mut cols: Vec<Vec<usize>> = vec![Vec::new(); ncols];
-    for (v, &c) in column.iter().enumerate() {
-        cols[c].push(v);
-    }
+    let mut cols = by_column(&column);
     order(&mut cols, &column, &segments, total);
     let comp = components(total, &segments);
     // Blocks packed and stacked separately: components, or (group, component) pairs.
@@ -129,7 +125,7 @@ pub fn route_grouped(n: usize, edges: &[LayoutEdge], costs: &[f64], groups: &[us
         let block = (0..total).map(|v| keys.binary_search(&(group[v], comp[v])).unwrap()).collect();
         (block, keys.iter().map(|k| k.0).collect())
     } else {
-        let ncomp = comp.iter().max().map_or(0, |m| m + 1);
+        let ncomp = count(&comp);
         (comp, vec![0; ncomp])
     };
     for col in &mut cols {
@@ -161,8 +157,7 @@ pub fn route_grouped(n: usize, edges: &[LayoutEdge], costs: &[f64], groups: &[us
     let crossings = crossings_of(&pos, &column, &segments);
     let (all, bands) = place(&cols, &pos, &block, &block_group, &size, n);
     let groups = if grouped {
-        let ngroups = groups.iter().max().map_or(0, |m| m + 1);
-        (0..ngroups).map(|g| bands.get(&g).copied()).collect()
+        (0..count(groups)).map(|g| bands.get(&g).copied()).collect()
     } else {
         Vec::new()
     };
@@ -289,13 +284,23 @@ fn buses(cols: &mut [Vec<usize>], segments: &[LayoutEdge], block: &[usize], real
 /// Placement with columns but no reordering (baseline for crossing tests).
 #[cfg(test)]
 pub fn unordered(n: usize, edges: &[LayoutEdge]) -> Vec<Placement> {
-    let column = columns(n, edges);
-    let mut cols = vec![Vec::new(); column.iter().max().map_or(0, |m| m + 1)];
+    let cols = by_column(&columns(n, edges));
+    let pos = centered_positions(&cols, n);
+    place(&cols, &pos, &vec![0; n], &[0], &vec![1.0; n], n).0
+}
+
+/// Number of distinct indices `0..=max` used in `v` (0 if empty).
+fn count(v: &[usize]) -> usize {
+    v.iter().max().map_or(0, |m| m + 1)
+}
+
+/// Nodes of every column, in node order.
+fn by_column(column: &[usize]) -> Vec<Vec<usize>> {
+    let mut cols = vec![Vec::new(); count(column)];
     for (v, &c) in column.iter().enumerate() {
         cols[c].push(v);
     }
-    let pos = centered_positions(&cols, n);
-    place(&cols, &pos, &vec![0; n], &[0], &vec![1.0; n], n).0
+    cols
 }
 
 /// Minimum column per node from its log research cost: the 2nd–98th percentile range of
@@ -380,12 +385,17 @@ fn columns_from(n: usize, edges: &[LayoutEdge], floor: &[usize]) -> Vec<usize> {
 fn centered_positions(cols: &[Vec<usize>], n: usize) -> Vec<f64> {
     let mut pos = vec![0.0; n];
     for col in cols {
-        let mid = (col.len() as f64 - 1.0) / 2.0;
-        for (r, &v) in col.iter().enumerate() {
-            pos[v] = r as f64 - mid;
-        }
+        center(col, &mut pos);
     }
     pos
+}
+
+/// Rows of one column's nodes relative to its center.
+fn center(col: &[usize], pos: &mut [f64]) {
+    let mid = (col.len() as f64 - 1.0) / 2.0;
+    for (r, &v) in col.iter().enumerate() {
+        pos[v] = r as f64 - mid;
+    }
 }
 
 /// Barycenter ordering within columns; keeps the best ordering seen.
@@ -420,10 +430,7 @@ fn order(cols: &mut [Vec<usize>], column: &[usize], edges: &[LayoutEdge], n: usi
                 .collect();
             keyed.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
             cols[c] = keyed.into_iter().map(|k| k.2).collect();
-            let mid = (cols[c].len() as f64 - 1.0) / 2.0;
-            for (r, &v) in cols[c].iter().enumerate() {
-                pos[v] = r as f64 - mid;
-            }
+            center(&cols[c], &mut pos);
         }
         let k = crossings_of(&pos, column, edges);
         if k < best_crossings {
@@ -564,7 +571,7 @@ fn place(
     real: usize,
 ) -> (Vec<Placement>, std::collections::BTreeMap<usize, (f64, f64)>) {
     let total = pos.len();
-    let ncomp = comp.iter().max().map_or(0, |m| m + 1);
+    let ncomp = count(comp);
     // Per component: (top, bottom) in rows (cards span 1 including the gap), node count.
     let mut span = vec![(f64::INFINITY, f64::NEG_INFINITY, 0usize); ncomp];
     for v in 0..total {
@@ -624,7 +631,7 @@ pub fn count_crossings(placements: &[Placement], edges: &[LayoutEdge]) -> usize 
 }
 
 fn crossings_of(pos: &[f64], column: &[usize], edges: &[LayoutEdge]) -> usize {
-    let ncols = column.iter().max().map_or(0, |m| m + 1);
+    let ncols = count(column);
     // Segments of every edge per gap between adjacent columns: (y at left, y at right).
     let mut gaps: Vec<Vec<(f64, f64)>> = vec![Vec::new(); ncols.saturating_sub(1)];
     for e in edges {

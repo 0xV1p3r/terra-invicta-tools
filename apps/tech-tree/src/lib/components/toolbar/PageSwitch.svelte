@@ -1,9 +1,10 @@
 <script lang="ts">
-	// Switches between the research tree, the research plan and the solar system map (icon toggles
-	// in the view pill).
+	// Switches between the research tree, the research plan, equipment and the solar system map (icon
+	// toggles in the view pill).
 	import type { Component } from 'svelte';
 	import Network from '@lucide/svelte/icons/network';
 	import Orbit from '@lucide/svelte/icons/orbit';
+	import Rocket from '@lucide/svelte/icons/rocket';
 	import Route from '@lucide/svelte/icons/route';
 	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
 	import { app, type Page } from '#lib/state.svelte.ts';
@@ -17,6 +18,12 @@
 			label: 'Research plan',
 			title: 'Research plan: goals and the research they need, for a campaign',
 			icon: Route
+		},
+		{
+			value: 'equipment',
+			label: 'Equipment',
+			title: 'Equipment: compare ship parts and hab modules, and plan their research',
+			icon: Rocket
 		},
 		{
 			value: 'map',
@@ -34,7 +41,7 @@
 	spacing={0.5}
 	class={segmented}
 	value={app.page}
-	onValueChange={(v) => v && (app.page = v as Page)}
+	onValueChange={(v) => v && app.showPage(v as Page)}
 	aria-label="Page"
 >
 	{#each PAGES as p (p.value)}

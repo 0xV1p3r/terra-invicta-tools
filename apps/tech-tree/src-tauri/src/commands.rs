@@ -1,11 +1,12 @@
 //! Command logic, independent of the Tauri runtime (the `#[tauri::command]`
 //! wrappers in `lib.rs` only fetch the state and move work off the main thread).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 use serde_json::Value;
 use ti_data::graph::{Edge, ResearchGraph};
-use ti_data::{EntityId, Traversal, UnlockKind, View, model, space};
+use ti_data::{EntityId, Texts, Traversal, UnlockKind, View, model, space};
 
 use crate::dto::*;
 use crate::effects::effect_line;
@@ -16,6 +17,20 @@ use crate::refs::{self, entity_ref};
 use crate::scope;
 use crate::state::{Backend, WikiRow};
 use crate::stats::entity_stats;
+
+/// Texts in the scope's language and the view of the scope.
+fn scoped<'b>(b: &'b Backend, scope: &ScopeArgs) -> CmdResult<(Arc<Texts>, View<'b>)> {
+    Ok((b.texts(&scope.lang)?, b.ds.view(scope::resolve(&b.ds, scope)?)))
+}
+
+/// Tech or project of `key` in the view's research graph.
+fn research_root(view: &View<'_>, key: &str) -> CmdResult<EntityId> {
+    let id = refs::parse_key(view, key)?;
+    if !view.research_graph().contains(id) {
+        return Err(CmdError::msg(format!("{key} is not a tech or project in this scope")));
+    }
+    Ok(id)
+}
 
 /// Build, data folder, languages, and scenarios and factions labelled in `lang`.
 pub fn get_meta(b: &Backend, lang: &str) -> CmdResult<Meta> {
@@ -192,8 +207,8 @@ pub fn all_wiki_entries(b: &Backend, scope: &ScopeArgs, template: &str, spoiler:
 }
 
 /// Use the referencing record's field path for both directions.
-fn reference_groups(view: &View<'_>, texts: &ti_data::Texts, id: EntityId, incoming: bool, spoilers: &std::collections::HashSet<EntityId>) -> Vec<RefGroup> {
-    let mut groups = std::collections::BTreeMap::<(String, String), BTreeSet<EntityId>>::new();
+fn reference_groups(view: &View<'_>, texts: &Texts, id: EntityId, incoming: bool, spoilers: &HashSet<EntityId>) -> Vec<RefGroup> {
+    let mut groups = BTreeMap::<(String, String), BTreeSet<EntityId>>::new();
     let references = if incoming { view.references_to(id) } else { view.references_from(id) };
     for reference in references {
         let other = if incoming { reference.from } else { reference.to };
@@ -213,8 +228,7 @@ fn reference_groups(view: &View<'_>, texts: &ti_data::Texts, id: EntityId, incom
 }
 
 pub fn get_tree(b: &Backend, scope: &ScopeArgs, filter: &TreeFilter, layout: FullLayout, merge_edges: bool) -> CmdResult<TreeGraph> {
-    let texts = b.texts(&scope.lang)?;
-    let view = b.ds.view(scope::resolve(&b.ds, scope)?);
+    let (texts, view) = scoped(b, scope)?;
     let graph = view.research_graph();
     let nodes: BTreeSet<EntityId> = graph
         .nodes()
@@ -255,21 +269,16 @@ fn matches_kind_and_category(view: &View<'_>, id: EntityId, filter: &TreeFilter)
 }
 
 pub fn get_subtree(b: &Backend, scope: &ScopeArgs, args: &SubtreeArgs, merge_edges: bool) -> CmdResult<TreeGraph> {
-    let texts = b.texts(&scope.lang)?;
-    let view = b.ds.view(scope::resolve(&b.ds, scope)?);
-    let root = refs::parse_key(&view, &args.root)?;
+    let (texts, view) = scoped(b, scope)?;
+    let root = research_root(&view, &args.root)?;
     let graph = view.research_graph();
-    if !graph.contains(root) {
-        return Err(CmdError::msg(format!("{} is not a tech or project in this scope", args.root)));
-    }
     let t = Traversal {
         alternatives: args.alternatives,
         max_depth: args.max_depth,
     };
     let mut sub = match args.direction {
-        Direction::Up => graph.ancestors(root, t),
         Direction::Down => graph.descendants(root, t),
-        Direction::Both => graph.ancestors(root, t),
+        Direction::Up | Direction::Both => graph.ancestors(root, t),
     };
     if args.direction == Direction::Both {
         let down = graph.descendants(root, t);
@@ -294,8 +303,7 @@ pub fn get_subtree(b: &Backend, scope: &ScopeArgs, args: &SubtreeArgs, merge_edg
 /// Properties of the full-tree research that passes `filter`'s other parts (its own
 /// `properties` are ignored, so the options don't shrink to the current selection).
 pub fn get_properties(b: &Backend, scope: &ScopeArgs, filter: &TreeFilter) -> CmdResult<Vec<PropertyInfo>> {
-    let texts = b.texts(&scope.lang)?;
-    let view = b.ds.view(scope::resolve(&b.ds, scope)?);
+    let (texts, view) = scoped(b, scope)?;
     let nodes = view
         .research_graph()
         .nodes()
@@ -330,7 +338,7 @@ pub(crate) struct GraphLayout {
 /// research cost; callers with another notion of cost (subtrees, plan paths) replace it.
 pub(crate) fn build_graph(
     view: &View<'_>,
-    texts: &ti_data::Texts,
+    texts: &Texts,
     nodes: &BTreeSet<EntityId>,
     edges: &BTreeSet<Edge>,
     root: Option<EntityId>,
@@ -358,13 +366,14 @@ pub(crate) fn build_graph(
     let costs: Vec<f64> = order.iter().map(|&id| view.research_cost(id)).collect();
     // Band order: category name (matches the frontend's category order).
     let categories: Vec<String> = order.iter().map(|&id| refs::category(view, id).unwrap_or_default()).collect();
-    let mut band_names: Vec<String> = if options.bands { categories.clone() } else { Vec::new() };
-    band_names.sort_unstable();
-    band_names.dedup();
-    let groups: Vec<usize> = if options.bands {
-        categories.iter().map(|c| band_names.binary_search(c).unwrap()).collect()
+    let (band_names, groups) = if options.bands {
+        let mut names = categories.clone();
+        names.sort_unstable();
+        names.dedup();
+        let groups = categories.iter().map(|c| names.binary_search(c).unwrap()).collect();
+        (names, groups)
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
     };
     let routed = layout::route_grouped(order.len(), &layout_edges, &costs, &groups, options.merge_edges);
     let placements = routed.nodes;
@@ -382,16 +391,15 @@ pub(crate) fn build_graph(
     let mut waypoints = routed.waypoints.into_iter();
     let tree_edges = kept
         .iter()
-        .map(|e| TreeEdge {
-            from: refs::key(view, e.from),
-            to: refs::key(view, e.to),
-            alternative: e.alternative,
-            redundant: redundant.contains(e),
-            points: if redundant.contains(e) {
-                Vec::new()
-            } else {
-                waypoints.next().expect("routed edge")
-            },
+        .map(|e| {
+            let redundant = redundant.contains(e);
+            TreeEdge {
+                from: refs::key(view, e.from),
+                to: refs::key(view, e.to),
+                alternative: e.alternative,
+                redundant,
+                points: if redundant { Vec::new() } else { waypoints.next().expect("routed edge") },
+            }
         })
         .collect();
     TreeGraph {
@@ -406,7 +414,7 @@ pub(crate) fn build_graph(
     }
 }
 
-fn tree_node(view: &View<'_>, texts: &ti_data::Texts, id: EntityId, column: usize, x: f64, y: f64, obtainable: bool) -> TreeNode {
+fn tree_node(view: &View<'_>, texts: &Texts, id: EntityId, column: usize, x: f64, y: f64, obtainable: bool) -> TreeNode {
     let a = view.annotations(id);
     TreeNode {
         key: refs::key(view, id),
@@ -441,13 +449,9 @@ const FOCUS_GROUP_GAP: f64 = 2.0 * layout::GAP_Y;
 /// One tech/project with its direct requirements (left, in requirement-group order) and
 /// direct dependents (right, by category, cost and name). Columns are centered on the root.
 pub fn get_focus(b: &Backend, scope: &ScopeArgs, root: &str) -> CmdResult<TreeGraph> {
-    let texts = b.texts(&scope.lang)?;
-    let view = b.ds.view(scope::resolve(&b.ds, scope)?);
-    let root_id = refs::parse_key(&view, root)?;
+    let (texts, view) = scoped(b, scope)?;
+    let root_id = research_root(&view, root)?;
     let graph = view.research_graph();
-    if !graph.contains(root_id) {
-        return Err(CmdError::msg(format!("{root} is not a tech or project in this scope")));
-    }
     let ds = view.dataset();
     let mut placed: BTreeSet<EntityId> = BTreeSet::from([root_id]);
     // Requirement groups (options with their alternative flag). An option may satisfy several
@@ -581,8 +585,7 @@ fn unlock_kind_name(kind: UnlockKind) -> &'static str {
 
 pub fn get_entity(b: &Backend, scope: &ScopeArgs, key: &str) -> CmdResult<EntityDetail> {
     use ti_data::text::field;
-    let texts = b.texts(&scope.lang)?;
-    let view = b.ds.view(scope::resolve(&b.ds, scope)?);
+    let (texts, view) = scoped(b, scope)?;
     let spoilers = &*b.spoilers(&view)?;
     let id = refs::parse_key(&view, key)?;
     // Faction-hidden entities are still shown (the annotations say who may research them).
@@ -648,9 +651,8 @@ pub fn get_entity(b: &Backend, scope: &ScopeArgs, key: &str) -> CmdResult<Entity
 /// `all`: also hits other factions' projects (the wiki); otherwise only what the faction sees.
 /// `kinds`: only entities of these `EntityRef::kind`s (empty = any), applied before `limit`.
 pub fn search(b: &Backend, scope: &ScopeArgs, query: &str, limit: usize, all: bool, kinds: &[String]) -> CmdResult<Vec<SearchHit>> {
-    let texts = b.texts(&scope.lang)?;
+    let (texts, view) = scoped(b, scope)?;
     let index = b.search_index(&scope.lang)?;
-    let view = b.ds.view(scope::resolve(&b.ds, scope)?);
     let spoilers = &*b.spoilers(&view)?;
     let hits = index.search(query, limit, &|id| {
         (if all { view.exists(id) } else { view.contains(id) }) && (kinds.is_empty() || kinds.iter().any(|k| k == refs::kind_name(view.kind(id))))
@@ -682,8 +684,7 @@ fn start_date(view: &View<'_>) -> Option<String> {
 
 /// Bodies of the scope (parents first) with their orbits and resource ratings, plus Lagrange points.
 pub fn get_solar_system(b: &Backend, scope: &ScopeArgs) -> CmdResult<SolarSystem> {
-    let texts = b.texts(&scope.lang)?;
-    let view = b.ds.view(scope::resolve(&b.ds, scope)?);
+    let (texts, view) = scoped(b, scope)?;
     let spoilers = &*b.spoilers(&view)?;
     let system = space::System::load(&view);
     let key = |i: usize| refs::key(&view, system.bodies[i].id);
@@ -760,6 +761,16 @@ pub(crate) mod tests {
             Some(Arc::new(Backend::open(dir).expect("data loads")))
         })
         .clone()
+    }
+
+    /// The unfiltered full tree.
+    fn all_research() -> TreeFilter {
+        TreeFilter {
+            techs: true,
+            projects: true,
+            categories: vec![],
+            properties: vec![],
+        }
     }
 
     pub fn en() -> ScopeArgs {
@@ -961,12 +972,7 @@ pub(crate) mod tests {
     #[test]
     fn full_tree() {
         let Some(b) = backend() else { return };
-        let filter = TreeFilter {
-            techs: true,
-            projects: true,
-            categories: vec![],
-            properties: vec![],
-        };
+        let filter = all_research();
         let tree = get_tree(&b, &en(), &filter, FullLayout::Layered, true).unwrap();
         assert!(tree.nodes.len() > 800);
         // The frontend types promise one of the known categories (`dto.rs` `TechCategory`).
@@ -1093,12 +1099,7 @@ pub(crate) mod tests {
     #[test]
     fn category_bands() {
         let Some(b) = backend() else { return };
-        let filter = TreeFilter {
-            techs: true,
-            projects: true,
-            categories: vec![],
-            properties: vec![],
-        };
+        let filter = all_research();
         let tree = get_tree(&b, &en(), &filter, FullLayout::Bands, true).unwrap();
         assert_eq!(tree.bands.len(), 8);
         assert!(tree.bands.windows(2).all(|w| w[0].bottom < w[1].top && w[0].category < w[1].category));
@@ -1112,12 +1113,7 @@ pub(crate) mod tests {
     #[test]
     fn properties() {
         let Some(b) = backend() else { return };
-        let all = TreeFilter {
-            techs: true,
-            projects: true,
-            categories: vec![],
-            properties: vec![],
-        };
+        let all = all_research();
         let catalog = get_properties(&b, &en(), &all).unwrap();
         let find = |id: &str| catalog.iter().find(|p| p.id == id).unwrap_or_else(|| panic!("{id} missing"));
         let cp = find("effect:ControlPointMaintenance:up");
@@ -1250,39 +1246,13 @@ pub(crate) mod tests {
             faction: Some("ResistCouncil".into()),
             lang: "en".into(),
         };
-        let tree = get_tree(
-            &b,
-            &scope,
-            &TreeFilter {
-                techs: true,
-                projects: true,
-                categories: vec![],
-                properties: vec![],
-            },
-            FullLayout::Layered,
-            true,
-        )
-        .unwrap();
+        let tree = get_tree(&b, &scope, &all_research(), FullLayout::Layered, true).unwrap();
         assert!(!tree.nodes.is_empty());
         let bad = ScopeArgs {
             scenario: Some("NoSuchScenario".into()),
             ..en()
         };
-        assert!(
-            get_tree(
-                &b,
-                &bad,
-                &TreeFilter {
-                    techs: true,
-                    projects: true,
-                    categories: vec![],
-                    properties: vec![]
-                },
-                FullLayout::Layered,
-                true
-            )
-            .is_err()
-        );
+        assert!(get_tree(&b, &bad, &all_research(), FullLayout::Layered, true).is_err());
         let bad = ScopeArgs {
             faction: Some("NoSuchFaction".into()),
             ..en()

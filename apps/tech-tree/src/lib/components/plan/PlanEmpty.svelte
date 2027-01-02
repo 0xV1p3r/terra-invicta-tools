@@ -8,7 +8,7 @@
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import { campaign } from '#lib/campaign.svelte.ts';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { app } from '#lib/state.svelte.ts';
+	import { scopeLabel } from '#lib/components/scope/names.ts';
 	import { planUi } from './plan-ui.svelte.ts';
 
 	let importing = $state(false);
@@ -22,11 +22,6 @@
 		}
 	}
 
-	const scopeLabel = (scenario: string, faction: string) =>
-		[
-			app.meta?.scenarios.find((s) => s.name === scenario)?.label ?? scenario,
-			app.meta?.factions.find((f) => f.name === faction)?.label ?? faction
-		].join(' · ');
 	const RECENT = 5;
 </script>
 

@@ -11,7 +11,11 @@
 
 ---
 
-Browse the research tree, a wiki of game entities and a map of the solar system. More tools will follow.
+Pick a research goal and see what you still need, how much it costs and what to research next. Import a save or mark completed research yourself.
+
+You can also explore the full tech tree, look up unlocks in the wiki and browse the solar system without creating a campaign.
+
+See the [player guide](docs/PLAYER_GUIDE.md) for importing and updating saves, undo and how planning works.
 
 ## Install
 
@@ -61,4 +65,4 @@ See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for requirements, the extraction 
 
 [MIT](LICENSE).
 
-This is a fan project with no connection to Pavonis Interactive or Hooded Horse. The game's data and images belong to its publisher and are not in this repository or the installers.
+This is a fan project with no connection to Pavonis Interactive or Hooded Horse. The game's data and images belong to its publisher. The app includes research category icons. It reads the rest of the game data and artwork from your installation.

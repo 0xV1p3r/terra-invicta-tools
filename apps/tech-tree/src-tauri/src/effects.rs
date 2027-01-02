@@ -6,6 +6,7 @@ use ti_data::{EffectContext, EffectSegment as Segment, EntityId, Texts, View};
 
 use crate::dto::{EffectLine, EffectSegment, EntityRef};
 use crate::properties::{Label, effect_label, raises};
+use crate::refs::{icon_file, sprite_file};
 
 /// Effect description as the game renders it in tech/project tooltips (placeholders filled;
 /// state-dependent ones use neutral stand-ins), or `None` if the game hides it.
@@ -245,15 +246,6 @@ const MISSION_FILES: &[&str] = &[
     "Xenoform",
 ];
 
-/// Asset file of an icon table entry: a path under `assets/`, or `sprite:<name>` for an
-/// inline text sprite (None if this build lacks it).
-fn resolve(view: &View<'_>, icon: &str) -> Option<String> {
-    match icon.strip_prefix("sprite:") {
-        Some(name) => view.dataset().sprite(name).map(|a| a.file.clone()),
-        None => Some(icon.to_string()),
-    }
-}
-
 /// Game icon file for an effect context or instant effect name.
 fn game_icon(name: &str) -> Option<String> {
     if let Some((_, file)) = GAME_ICONS.iter().find(|(n, _)| *n == name) {
@@ -379,7 +371,7 @@ pub(crate) fn context_style(view: &View<'_>, context: &str, up: Option<bool>, ab
         Some(_) => "bad",
     };
     let icon = game_icon(context)
-        .and_then(|i| resolve(view, &i))
+        .and_then(|i| icon_file(view, &i))
         .or_else(|| (dom == "alien").then(|| "mapicons/ICO_geoscape_councilor_alien_generic.png".to_string()));
     let category = SCIENCES.iter().find(|(c, _)| *c == context).map(|(_, cat)| cat.to_string());
     ContextStyle {
@@ -433,56 +425,48 @@ fn modifier(effect: &Effect, inverted: bool, percent: bool) -> Option<String> {
 pub fn effect_line(view: &View<'_>, texts: &Texts, id: EntityId, entity: EntityRef) -> EffectLine {
     let segments = view.effect_segments(texts, id, &EffectContext::default()).unwrap_or_default();
     let effect = view.effect(id).unwrap_or_default();
-    let first_value = segments.iter().find_map(|s| match s {
-        Segment::Value(v) => Some(v.as_str()),
-        _ => None,
-    });
-    let percent = first_value.is_some_and(|v| v.ends_with('%'));
-    let (mut label, mut modifier_text, mut sentiment, mut dom, mut category) = (None, None, "neutral", "other", None);
-    let icon = EFFECT_ICONS
+    let percent = segments
+        .iter()
+        .find_map(|s| match s {
+            Segment::Value(v) => Some(v.ends_with('%')),
+            _ => None,
+        })
+        .unwrap_or(false);
+    // Icons of this effect in particular win over its context's: the body an exploration
+    // opens, or the councilor attribute named in strValue.
+    let own_icon = EFFECT_ICONS
         .iter()
         .find(|(n, _)| *n == effect.data_name)
         .map(|(_, f)| (*f).to_string())
         .or_else(|| {
-            // Councilor attribute changes name the attribute in strValue.
-            let attribute = effect
-                .str_value
-                .as_ref()
-                .and_then(|v| v.as_str())
-                .map(|a| format!("sprite:attribute_{}", a.to_lowercase()));
-            attribute
-                .filter(|a| resolve(view, a).is_some())
-                .or_else(|| effect.contexts.first().or(effect.instant_effect.as_ref()).and_then(|n| game_icon(n)))
+            let attribute = effect.str_value.as_ref()?.as_str()?;
+            icon_file(view, &format!("sprite:attribute_{}", attribute.to_lowercase()))
         });
-    let icon = icon.and_then(|i| resolve(view, &i));
-    if let Some(context) = effect.contexts.first() {
-        let (kind, text) = effect_label(context);
-        label = (!text.is_empty()).then(|| capitalize(&text));
-        dom = domain(context);
-        category = SCIENCES.iter().find(|(c, _)| c == context).map(|(_, cat)| cat.to_string());
-        match kind {
-            Label::Ability(_) => {
-                if dom == "other" {
-                    dom = "ability";
+    let (label, modifier_text, style) = match (effect.contexts.first(), &effect.instant_effect) {
+        (Some(context), _) => {
+            let (kind, text) = effect_label(context);
+            let (modifier_text, up) = match kind {
+                Label::Ability(_) => (None, None),
+                Label::Quantity(_) | Label::Inverted(_) => {
+                    let inverted = matches!(kind, Label::Inverted(_));
+                    let up = changes(&effect).then(|| raises(&effect) != inverted);
+                    (modifier(&effect, inverted, percent), up)
                 }
-                if !NEUTRAL.contains(&context.as_str()) {
-                    sentiment = "good";
-                }
-            }
-            Label::Quantity(_) | Label::Inverted(_) => {
-                let inverted = matches!(kind, Label::Inverted(_));
-                modifier_text = modifier(&effect, inverted, percent);
-                if changes(&effect) && !NEUTRAL.contains(&context.as_str()) {
-                    let up = raises(&effect) != inverted;
-                    sentiment = if up != LOWER_IS_BETTER.contains(&context.as_str()) { "good" } else { "bad" };
-                }
-            }
+            };
+            let style = context_style(view, context, up, matches!(kind, Label::Ability(_)));
+            ((!text.is_empty()).then(|| capitalize(&text)), modifier_text, Some(style))
         }
-    } else if let Some(instant) = &effect.instant_effect {
-        dom = domain(instant);
-    }
-    let icon = icon.or_else(|| (dom == "alien").then(|| "mapicons/ICO_geoscape_councilor_alien_generic.png".to_string()));
-    let sprite_file = |name: &str| view.dataset().sprite(name).map(|a| a.file.clone());
+        // Instant effects have no direction or science category.
+        (None, Some(instant)) => (
+            None,
+            None,
+            Some(ContextStyle {
+                category: None,
+                ..context_style(view, instant, None, false)
+            }),
+        ),
+        (None, None) => (None, None, None),
+    };
     let text = (!segments.is_empty()).then(|| effect_text(view, texts, id)).flatten();
     EffectLine {
         entity,
@@ -490,22 +474,21 @@ pub fn effect_line(view: &View<'_>, texts: &Texts, id: EntityId, entity: EntityR
         segments: segments
             .into_iter()
             .map(|s| {
-                let (kind, text) = match s {
-                    Segment::Text(t) => ("text", t),
-                    Segment::Value(t) => ("value", t),
-                    Segment::Sprite(t) => ("sprite", t),
+                let (kind, icon, text) = match s {
+                    Segment::Text(t) => ("text", None, t),
+                    Segment::Value(t) => ("value", None, t),
+                    Segment::Sprite(t) => ("sprite", sprite_file(view, &t), t),
                 };
-                let icon = (kind == "sprite").then(|| sprite_file(&text)).flatten();
                 EffectSegment { kind: kind.into(), text, icon }
             })
             .collect(),
         label,
         modifier: modifier_text,
-        sentiment: sentiment.into(),
-        domain: dom.into(),
-        category,
+        icon: own_icon.or_else(|| style.as_ref().and_then(|s| s.icon.clone())),
+        sentiment: style.as_ref().map_or("neutral", |s| s.sentiment).into(),
+        domain: style.as_ref().map_or("other", |s| s.domain).into(),
+        category: style.and_then(|s| s.category),
         target: target_label(&effect.target).map(Into::into),
-        icon,
     }
 }
 
@@ -526,7 +509,7 @@ mod tests {
             .chain(EFFECT_ICONS)
             .map(|(_, f)| (*f).to_string())
             .chain(MISSION_FILES.iter().map(|m| format!("councilor_missions/ICO_{m}_on.png")))
-            .filter(|f| !resolve(&view, f).and_then(|f| b.ds.asset_path(&f)).is_some_and(|p| p.is_file()))
+            .filter(|f| !icon_file(&view, f).and_then(|f| b.ds.asset_path(&f)).is_some_and(|p| p.is_file()))
             .collect();
         assert!(missing.is_empty(), "{missing:?}");
         assert_eq!(game_icon("Mission_Purge_Att").as_deref(), Some("councilor_missions/ICO_purge_on.png"));

@@ -766,7 +766,7 @@ pub struct LagrangePointInfo {
 #[allow(dead_code)]
 #[derive(ts_rs::TS)]
 #[ts(export, export_to = "../../src/lib/generated/", rename = "EntityKey", type = "string")]
-struct EntityKey(String);
+pub(crate) struct EntityKey(String);
 
 /// The game's research categories. The values are raw `techCategory` strings of the
 /// records: a build adding a category would send a name outside this union (the UI falls
@@ -901,10 +901,27 @@ pub struct Campaign {
     /// The game save the research state was imported from, if any.
     #[serde(default)]
     pub save: Option<SaveLink>,
-    /// Last save, Unix seconds (set by the backend).
+    /// The research state before the last update from a save, to undo it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub previous: Option<ResearchSnapshot>,
+    /// Last save, Unix seconds (set by the backend). Higher after every save, so it also tells
+    /// the campaign's revisions apart.
     #[serde(default)]
     #[cfg_attr(test, ts(type = "number"))]
     pub updated: i64,
+}
+
+/// A campaign's research state at one point: what an update from a save replaces. Goals, picks
+/// and the name are not part of it, nor is an earlier snapshot.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/lib/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct ResearchSnapshot {
+    pub completed: Vec<Completion>,
+    /// The save the state was imported from (`null`: marked by hand).
+    pub save: Option<SaveLink>,
 }
 
 /// What an imported game save adds to a campaign beyond its completed research.
@@ -932,6 +949,29 @@ pub struct SaveLink {
     /// Projects unlocked for the faction (the game's authority on project availability).
     #[cfg_attr(test, ts(as = "Vec<EntityKey>"))]
     pub available: Vec<String>,
+    /// Projects waiting to unlock (`None`: not recorded, by the save or the app version that
+    /// imported it). For the backend, which decides what may be told of it
+    /// (`PlanResult::discovery`): the game may hide it from the player.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable, as = "Option<Vec<EntityKey>>"))]
+    pub pending: Option<Vec<String>>,
+    /// Projects whose last unlock roll failed. See `pending`.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable, as = "Option<Vec<EntityKey>>"))]
+    pub missed: Option<Vec<String>>,
+    /// The campaign option to show pending and missed projects in the game (`None`: not known).
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub shows_discovery: Option<bool>,
+    /// The completions as imported, to tell later manual edits (`None`: imported by an app
+    /// version that did not record them).
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub completed: Option<Vec<Completion>>,
+    /// Real time the playthrough was started, `YYYY-MM-DD HH:MM:SS`, if known.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub campaign_started: Option<String>,
 }
 
 /// Research points put into research that is not finished.
@@ -956,6 +996,140 @@ pub struct Completion {
     #[cfg_attr(test, ts(as = "EntityKey"))]
     pub key: String,
     pub count: u32,
+}
+
+/// What replacing a campaign's research state would change (`preview_save`, `preview_undo`).
+/// Nothing is saved: applying it saves `candidate`, if the campaign is still at the revision
+/// (`updated`) the preview was made from.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/lib/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct ResearchPreview {
+    /// The campaign with the new research state. Id, name, goals and picks are the campaign's.
+    pub candidate: Campaign,
+    pub kind: PreviewKind,
+    pub completions: Vec<CompletionChange>,
+    /// Whether `CompletionChange::manual` is known: the campaign may stem from an app version
+    /// that did not record what it imported.
+    pub manual_known: bool,
+    /// Projects unlocked since. Empty for a manual campaign, which has no unlocks to compare.
+    pub newly_available: Vec<ResearchItem>,
+    /// Projects no longer unlocked, other than by completing them.
+    pub no_longer_available: Vec<ResearchItem>,
+    /// Other projects that started waiting to unlock, or missed their roll, where the game shows it.
+    pub discovery: Vec<DiscoveryChange>,
+    /// The campaign's save link did not record what is waiting or missed; the new state does.
+    pub adds_discovery: bool,
+    pub progress: Vec<ProgressChange>,
+    /// The save's game date is before the campaign's current save.
+    pub older: bool,
+    /// The saves were started at different times: another playthrough, though scenario and
+    /// faction match.
+    pub other_playthrough: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/lib/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewKind {
+    /// The save's research state differs, or its date.
+    Update,
+    /// The same research in another file: applying only links that file.
+    Relink,
+    /// The linked save, as already imported.
+    Unchanged,
+    /// Back to the state before the last update.
+    Undo,
+}
+
+/// Research named in a preview.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/lib/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct ResearchItem {
+    #[cfg_attr(test, ts(as = "EntityKey"))]
+    pub key: String,
+    /// `None`: not in the loaded game data (a mod, another game version).
+    pub entity: Option<EntityRef>,
+}
+
+/// Research completed a different number of times (0 = not completed).
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/lib/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct CompletionChange {
+    pub item: ResearchItem,
+    pub from: u32,
+    pub to: u32,
+    /// The current count was set by hand, so applying discards a manual edit.
+    pub manual: bool,
+}
+
+/// A project that is not unlocked, and what is known of it before and after.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/lib/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoveryChange {
+    pub item: ResearchItem,
+    pub from: DiscoveryEvidence,
+    pub to: DiscoveryEvidence,
+}
+
+/// Why a project with its prerequisites met is not unlocked, as far as the game shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/lib/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub enum DiscoveryEvidence {
+    /// Waiting to unlock.
+    Pending,
+    /// The last unlock roll failed. The game can roll again.
+    Missed,
+    /// Not recorded, or the game may not show it.
+    Unknown,
+}
+
+/// Points in unfinished research, before and after (`None` = nothing put in).
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/lib/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct ProgressChange {
+    pub item: ResearchItem,
+    pub from: Option<Invested>,
+    pub to: Option<Invested>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/lib/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct Invested {
+    pub points: f64,
+    /// Being researched, not paused.
+    pub active: bool,
+}
+
+/// A recent file of a save folder, read to see whether it can update a campaign.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/lib/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct SaveCandidate {
+    pub path: String,
+    pub file_name: String,
+    /// When the file was written, Unix seconds (not the game date).
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub modified: Option<i64>,
+    /// In-game date, `YYYY-MM-DD`, if the save could be read.
+    pub game_date: Option<String>,
+    /// Why it can't update the campaign (`None`: it can).
+    pub problem: Option<String>,
 }
 
 /// The option chosen for requirement group `group` of `node` (an "any of" requirement).
@@ -1002,15 +1176,24 @@ pub struct PlanStep {
     pub progress: f64,
     /// Being researched in the imported save.
     pub active: bool,
-    /// `available`, `notUnlocked` or `locked`.
-    pub status: PlanStatus,
-    /// Later steps that need this one (transitively).
-    pub unblocks: usize,
-    /// One of the campaign's goals.
-    pub goal: bool,
 }
 
-/// An "any of" requirement the plan decided.
+/// A step to research next, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/lib/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct PlanNext {
+    #[cfg_attr(test, ts(as = "EntityKey"))]
+    pub key: String,
+    /// Later steps that need it, directly or not.
+    pub unblocks: usize,
+    /// The first step that needs it directly (`None`: only planned for itself, a goal).
+    #[cfg_attr(test, ts(as = "Option<EntityKey>"))]
+    pub dependent: Option<String>,
+}
+
+/// An "any of" requirement with several usable options, which the plan decided.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[cfg_attr(test, ts(export, export_to = "../../src/lib/generated/"))]
@@ -1019,11 +1202,42 @@ pub struct PlanChoice {
     pub node: EntityRef,
     pub group: usize,
     /// Researchable options.
-    pub options: Vec<EntityRef>,
+    pub options: Vec<PlanOption>,
     #[cfg_attr(test, ts(as = "EntityKey"))]
     pub chosen: String,
-    /// Chosen by the user (else the option with the cheapest missing chain).
+    /// Chosen by the user (else Auto's option).
     pub picked: bool,
+    /// The option with the lowest `estimate`, which the plan takes unless the user picks.
+    #[cfg_attr(test, ts(as = "EntityKey"))]
+    pub auto: String,
+}
+
+/// One option of a [`PlanChoice`].
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/lib/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct PlanOption {
+    pub entity: EntityRef,
+    /// Research points it was estimated to add when the choice was made: its missing research
+    /// that earlier goals and choices don't need already. A local estimate, blind to what later
+    /// goals and choices could share.
+    pub estimate: f64,
+    /// How the whole plan's remaining points change by picking it instead of the chosen option
+    /// (`None` for the chosen one, and if the plan can't take it).
+    pub change: Option<PlanChange>,
+}
+
+/// A change of the whole plan's remaining research points (negative: fewer).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../src/lib/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct PlanChange {
+    /// Global techs.
+    pub tech: f64,
+    /// Faction projects.
+    pub project: f64,
 }
 
 /// Outcome of `plan_unmark`.
@@ -1051,10 +1265,13 @@ pub struct PlanResult {
     /// Every tech and project of the campaign's scope.
     #[cfg_attr(test, ts(as = "std::collections::HashMap<EntityKey, PlanStatus>"))]
     pub status: std::collections::BTreeMap<String, PlanStatus>,
+    /// Why projects with status `notUnlocked` are not unlocked, where that may be told. It is
+    /// unknown for the others.
+    #[cfg_attr(test, ts(as = "std::collections::HashMap<EntityKey, DiscoveryEvidence>"))]
+    pub discovery: std::collections::BTreeMap<String, DiscoveryEvidence>,
     pub steps: Vec<PlanStep>,
-    /// Keys of the available steps, most unblocking first: what to research next.
-    #[cfg_attr(test, ts(as = "Vec<EntityKey>"))]
-    pub next: Vec<String>,
+    /// The available steps, most unblocking first, then in plan order: what to research next.
+    pub next: Vec<PlanNext>,
     pub choices: Vec<PlanChoice>,
     pub tech_cost: f64,
     pub project_cost: f64,
@@ -1064,4 +1281,7 @@ pub struct PlanResult {
     pub unreachable: Vec<EntityRef>,
     /// Campaign keys (completed, goals, picks) that are not research of this build and scope.
     pub unknown: Vec<String>,
+    /// Techs and projects of any faction that are spoilers: not named while spoilers are off.
+    #[cfg_attr(test, ts(as = "Vec<EntityKey>"))]
+    pub spoilers: Vec<String>,
 }

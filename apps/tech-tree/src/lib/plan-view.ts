@@ -5,11 +5,16 @@
 // as `campaign.view`, and every planner view (tree marks, hover card, plan panel, detail
 // panel, plan menu) reads it, so they word and number things the same way. Also the key of
 // what a plan depends on (`planInputKey`).
+import { readableKey } from '#lib/format.ts';
 import type {
 	Campaign,
+	DiscoveryEvidence,
 	EntityKey,
 	EntityKind,
 	EntityRef,
+	PlanChoice,
+	PlanNext,
+	PlanOption,
 	PlanResult,
 	PlanStatus,
 	PlanStep
@@ -27,13 +32,30 @@ export function planInputKey(c: Campaign | null, lang: string, revision: number)
 	]);
 }
 
+/** Stands in for the name of research that may not be named (see `PlanView.isHidden`). */
+export const HIDDEN_NAME = 'Hidden research';
+
 /** How each status reads, wherever it is shown (see `PlanView.label`). */
 const STATUS_LABELS: Record<PlanStatus, string> = {
 	done: 'Researched',
-	available: 'Can be researched now',
-	notUnlocked: 'Prerequisites met, but the save has not unlocked it yet',
+	available: 'Prerequisites met',
+	notUnlocked: 'Unlock unknown',
 	locked: 'Needs other research first',
 	unobtainable: "Can't be researched in this scenario and faction"
+};
+
+/** How the evidence on a project the save has not unlocked reads, in short. */
+export const EVIDENCE_LABELS: Record<DiscoveryEvidence, string> = {
+	pending: 'Awaiting discovery',
+	missed: 'Previous roll missed',
+	unknown: STATUS_LABELS.notUnlocked
+};
+
+/** What that evidence means. None of it is a date, a promise or an exclusion. */
+const EVIDENCE_HINTS: Record<DiscoveryEvidence, string> = {
+	pending: 'Prerequisites met. The game unlocks it by chance, at no set date.',
+	missed: 'Prerequisites met, but the last unlock roll failed. The game can roll again.',
+	unknown: "Prerequisites met, but the save has not unlocked it, and the reason isn't known."
 };
 
 /** What the planner controls (tree menu, detail panel) offer for one tech or project. */
@@ -59,6 +81,39 @@ export interface GoalRemaining {
 	withEarlier: boolean;
 }
 
+/**
+ * Where the plan as a whole stands: `empty` without goals, `ready` with something to research
+ * now, `waiting` with steps left but none the save has unlocked, `complete` with every goal
+ * researched, `unavailable` if no other goal can be reached, and `pending` while the plan doesn't
+ * cover the goals yet.
+ */
+export type PlanState = 'pending' | 'empty' | 'ready' | 'waiting' | 'complete' | 'unavailable';
+
+/** A step to research next, with the reason for its rank. */
+export interface NextStep extends PlanNext {
+	step: PlanStep;
+}
+
+/** Research-next rows shown per kind before "Show all". */
+const NEXT_PREVIEW = 5;
+
+/** How picking `option` changes the whole plan's points, techs and projects together. */
+export function planChange(option: PlanOption): number | null {
+	return option.change && option.change.tech + option.change.project;
+}
+
+/**
+ * The option that would save the most over the whole plan compared with the chosen one, if any
+ * does: Auto's estimates don't look ahead to later goals and choices.
+ */
+export function cheaperOption(choice: PlanChoice): PlanOption | null {
+	const saving = (o: PlanOption) => Math.round(-(planChange(o) ?? 0));
+	return choice.options.reduce<PlanOption | null>(
+		(best, o) => (saving(o) > (best ? saving(best) : 0) ? o : best),
+		null
+	);
+}
+
 /** The campaign state a plan view reads besides the plan. */
 export type PlanCampaign = Pick<Campaign, 'goals' | 'completed'>;
 
@@ -82,6 +137,7 @@ export class PlanView {
 	private readonly goalSet: ReadonlySet<EntityKey>;
 	private readonly counts: ReadonlyMap<EntityKey, number>;
 	private readonly refs: ReadonlyMap<EntityKey, EntityRef>;
+	private readonly spoilers: ReadonlySet<EntityKey>;
 
 	/**
 	 * `campaign` null: no campaign (any `plan` is ignored). `plan` null with a campaign: its plan
@@ -107,9 +163,10 @@ export class PlanView {
 		for (const r of this.plan?.unreachable ?? []) refs.set(r.key, r);
 		for (const c of this.plan?.choices ?? []) {
 			refs.set(c.node.key, c.node);
-			for (const o of c.options) refs.set(o.key, o);
+			for (const o of c.options) refs.set(o.entity.key, o.entity);
 		}
 		this.refs = refs;
+		this.spoilers = new Set(this.plan?.spoilers);
 	}
 
 	/** Status of a tech or project (undefined: no campaign, no plan yet, or not research of it). */
@@ -129,6 +186,43 @@ export class PlanView {
 		return i === undefined ? undefined : i + 1;
 	}
 
+	get state(): PlanState {
+		const plan = this.plan;
+		if (!plan) return 'pending';
+		if (!this.goals.length) return 'empty';
+		if (plan.next.length) return 'ready';
+		if (plan.steps.length) return 'waiting';
+		const open = this.goals.filter((key) => this.status(key) !== 'done');
+		if (!open.length) return 'complete';
+		const lost = new Set([...plan.unknown, ...plan.unreachable.map((r) => r.key)]);
+		// A goal just added is in neither: its plan is on the way.
+		return open.every((key) => lost.has(key)) ? 'unavailable' : 'pending';
+	}
+
+	/**
+	 * Techs or projects to research next, most unblocking first (ties in plan order). Unless
+	 * `all`, only the first few and what is being researched already.
+	 */
+	next(kind: 'tech' | 'project', all = true): NextStep[] {
+		return (this.plan?.next ?? [])
+			.flatMap((n) => {
+				const step = this.step(n.key);
+				return step?.entity.kind === kind ? [{ ...n, step }] : [];
+			})
+			.filter((n, i) => all || i < NEXT_PREVIEW || n.step.active);
+	}
+
+	/**
+	 * The first step whose prerequisites are met but which the save has not unlocked. Null if
+	 * there is none, or only ones that may not be named (`spoilers` off).
+	 */
+	blocker(spoilers: boolean): EntityRef | null {
+		const step = this.plan?.steps.find(
+			({ entity }) => this.status(entity.key) === 'notUnlocked' && (spoilers || !entity.spoiler)
+		);
+		return step?.entity ?? null;
+	}
+
 	isGoal(key: EntityKey): boolean {
 		return this.goalSet.has(key);
 	}
@@ -138,14 +232,50 @@ export class PlanView {
 		return this.counts.get(key) ?? 0;
 	}
 
-	/** How a status reads ("Researched", "Can be researched now", …), the same everywhere. */
-	label(status: PlanStatus): string {
-		return STATUS_LABELS[status];
+	/**
+	 * Why the save has not unlocked a project whose prerequisites are met, as far as it may be
+	 * told (`unknown` otherwise). Null for research of any other status.
+	 */
+	evidence(key: EntityKey): DiscoveryEvidence | null {
+		if (this.status(key) !== 'notUnlocked') return null;
+		return this.plan?.discovery[key] ?? 'unknown';
+	}
+
+	/**
+	 * How the status of research reads ("Researched", "Awaiting discovery", …), the same
+	 * everywhere. Undefined where `status` is.
+	 */
+	label(key: EntityKey): string | undefined {
+		const evidence = this.evidence(key);
+		if (evidence) return EVIDENCE_LABELS[evidence];
+		const status = this.status(key);
+		return status && STATUS_LABELS[status];
+	}
+
+	/** What a project that is not unlocked waits for, in a sentence. Null for other research. */
+	hint(key: EntityKey): string | null {
+		const evidence = this.evidence(key);
+		return evidence && EVIDENCE_HINTS[evidence];
 	}
 
 	/** Reference of research the plan mentions (steps, choices, unreachable goals). */
 	ref(key: EntityKey): EntityRef | undefined {
 		return this.refs.get(key);
+	}
+
+	/**
+	 * It is a spoiler and spoilers are off (`spoilers`): neither its name nor its key may show.
+	 * So is all research until the campaign's plan tells which of it is a spoiler.
+	 */
+	isHidden(key: EntityKey, spoilers: boolean): boolean {
+		if (spoilers || !this.hasCampaign) return false;
+		return !this.plan || this.spoilers.has(key) || !!this.refs.get(key)?.spoiler;
+	}
+
+	/** Its name, for text and tooltips. Researched goals only have a key. */
+	name(key: EntityKey, spoilers: boolean): string {
+		if (this.isHidden(key, spoilers)) return HIDDEN_NAME;
+		return this.refs.get(key)?.name ?? readableKey(key);
 	}
 
 	/**
@@ -164,8 +294,9 @@ export class PlanView {
 		const out: string[] = [];
 		const status = this.status(key);
 		const count = this.completions(key);
-		if (status === 'done') out.push(count > 1 ? `Researched ×${count}` : this.label('done'));
-		else if (status === 'available' || status === 'notUnlocked') out.push(this.label(status));
+		const label = this.label(key);
+		if (status === 'done' && count > 1) out.push(`Researched ×${count}`);
+		else if (label && status !== 'locked' && status !== 'unobtainable') out.push(label);
 		const step = this.stepNumber(key);
 		if (step !== undefined) out.push(`Plan step ${step}`);
 		if (this.isGoal(key)) out.push('Goal');
@@ -184,10 +315,7 @@ export class PlanView {
 		const earlier = this.goals.slice(0, this.goals.indexOf(key));
 		return {
 			cost: this.plan.steps.slice(0, i + 1).reduce((sum, s) => sum + s.cost, 0),
-			withEarlier: earlier.some((g) => {
-				const s = this.status(g);
-				return s === 'available' || s === 'locked';
-			})
+			withEarlier: earlier.some((g) => this.stepIndex.has(g))
 		};
 	}
 

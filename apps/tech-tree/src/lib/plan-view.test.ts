@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import type { Campaign, EntityKind, EntityRef, PlanResult, PlanStep } from '#lib/api.ts';
-import { planInputKey, PlanView, type PlanCampaign } from './plan-view';
+import type {
+	Campaign,
+	DiscoveryEvidence,
+	EntityKind,
+	EntityRef,
+	PlanChoice,
+	PlanResult,
+	PlanStep
+} from '#lib/api.ts';
+import { cheaperOption, planChange, planInputKey, PlanView, type PlanCampaign } from './plan-view';
 
 const ref = (key: string, kind: EntityKind = 'tech') =>
 	({ key, kind, name: `Name of ${key}` }) as EntityRef;
@@ -18,13 +26,14 @@ const plan = {
 		't:5': 'locked',
 		't:6': 'unobtainable'
 	},
+	discovery: {},
 	steps: [
 		step('t:2', 10),
 		step('TIProjectTemplate:3', 20, 'project'),
 		step('t:4', 30),
 		step('t:5', 40)
 	],
-	next: ['t:2'],
+	next: [{ key: 't:2', unblocks: 2, dependent: 't:4' }],
 	choices: [],
 	unreachable: [ref('t:6')],
 	unknown: []
@@ -76,18 +85,33 @@ describe('PlanView', () => {
 	});
 
 	it('words every status one way', () => {
-		expect(view.label('done')).toBe('Researched');
-		expect(view.label('available')).toBe('Can be researched now');
-		expect(view.label('locked')).toBe('Needs other research first');
+		expect(view.label('t:1')).toBe('Researched');
+		expect(view.label('t:2')).toBe('Prerequisites met');
+		expect(view.label('t:4')).toBe('Needs other research first');
+		expect(view.label('t:9')).toBeUndefined();
+	});
+
+	it('tells why a project is not unlocked, as far as the plan does', () => {
+		const p = 'TIProjectTemplate:3';
+		const known = (evidence: DiscoveryEvidence) =>
+			new PlanView({ ...plan, discovery: { [p]: evidence, 't:2': evidence } }, campaign);
+		expect([known('pending'), known('missed'), view].map((v) => v.label(p))).toEqual([
+			'Awaiting discovery',
+			'Previous roll missed',
+			'Unlock unknown'
+		]);
+		expect(known('missed').summary(p)).toEqual(['Previous roll missed', 'Plan step 2']);
+		expect(known('missed').hint(p)).toContain('can roll again');
+		expect(view.hint(p)).toContain("isn't known");
+		// evidence never overrides that research can be started
+		expect(known('missed').label('t:2')).toBe('Prerequisites met');
+		expect(known('missed').hint('t:2')).toBeNull();
 	});
 
 	it('summarizes where research stands', () => {
 		expect(view.summary('t:1')).toEqual(['Researched ×2', 'Goal']);
-		expect(view.summary('t:2')).toEqual(['Can be researched now', 'Plan step 1']);
-		expect(view.summary('TIProjectTemplate:3')).toEqual([
-			'Prerequisites met, but the save has not unlocked it yet',
-			'Plan step 2'
-		]);
+		expect(view.summary('t:2')).toEqual(['Prerequisites met', 'Plan step 1']);
+		expect(view.summary('TIProjectTemplate:3')).toEqual(['Unlock unknown', 'Plan step 2']);
 		// Locked and unobtainable research is most of the tree: no status words.
 		expect(view.summary('t:4')).toEqual(['Plan step 3', 'Goal']);
 		expect(view.summary('t:6')).toEqual([]);
@@ -104,11 +128,41 @@ describe('PlanView', () => {
 		expect(view.kind('TIProjectTemplate:9')).toBe('project');
 	});
 
+	it('names spoilers only when they are shown', () => {
+		const spoiler = { ...ref('TIProjectTemplate:3', 'project'), spoiler: true };
+		const v = new PlanView({ ...plan, unreachable: [spoiler] }, campaign);
+		expect(v.isHidden(spoiler.key, false)).toBe(true);
+		expect(v.name(spoiler.key, false)).toBe('Hidden research');
+		expect(v.name(spoiler.key, true)).toBe('Name of TIProjectTemplate:3');
+	});
+
+	it('hides researched, unplanned and unknown spoilers too, which the plan has only keys of', () => {
+		const v = new PlanView({ ...plan, spoilers: ['t:1', 't:6', 't:gone'] }, campaign);
+		for (const key of ['t:1', 't:6', 't:gone']) {
+			expect(v.name(key, false)).toBe('Hidden research');
+			expect(v.name(key, true)).not.toBe('Hidden research');
+		}
+		expect(v.name('t:2', false)).toBe('Name of t:2');
+	});
+
+	it('names no research until the plan tells what is a spoiler', () => {
+		const pending = new PlanView(null, campaign);
+		expect(pending.name('t:2', false)).toBe('Hidden research');
+		expect(pending.isHidden('t:2', true)).toBe(false);
+		// Without a campaign nothing is planned, and nothing hidden.
+		expect(new PlanView(null, null).isHidden('t:2', false)).toBe(false);
+	});
+
 	it('works out what is left for a goal, with earlier goals', () => {
 		expect(view.goalRemaining('t:4')).toEqual({ cost: 60, withEarlier: false });
 		expect(view.goalRemaining('t:5')).toEqual({ cost: 100, withEarlier: true });
 		expect(view.goalRemaining('t:1')).toEqual({ cost: 0, withEarlier: false });
 		expect(view.goalRemaining('t:2')).toBeNull();
+	});
+
+	it('includes earlier goals even when the save has not unlocked them', () => {
+		const v = new PlanView(plan, { ...campaign, goals: ['TIProjectTemplate:3', 't:5'] });
+		expect(v.goalRemaining('t:5')).toEqual({ cost: 100, withEarlier: true });
 	});
 
 	it('offers the planner actions a status allows', () => {
@@ -136,6 +190,67 @@ describe('PlanView', () => {
 			canMarkWithPrereqs: false,
 			canAddGoal: false
 		});
+	});
+});
+
+describe('plan state', () => {
+	const of = (p: Partial<PlanResult>, goals = campaign.goals) =>
+		new PlanView({ ...plan, ...p }, { ...campaign, goals });
+	const idle = { next: [], steps: [], unreachable: [], unknown: [] };
+
+	it('tells why there is nothing to research now', () => {
+		expect(new PlanView(null, campaign).state).toBe('pending');
+		expect(of(idle, []).state).toBe('empty');
+		expect(view.state).toBe('ready');
+		expect(of({ next: [] }).state).toBe('waiting');
+		expect(of(idle, ['t:1']).state).toBe('complete');
+		expect(of({ ...idle, unreachable: [ref('t:6')] }, ['t:1', 't:6']).state).toBe('unavailable');
+		expect(of({ ...idle, unknown: ['t:9'] }, ['t:9']).state).toBe('unavailable');
+		// a goal added since the plan was made
+		expect(of(idle, ['t:1', 't:5']).state).toBe('pending');
+	});
+
+	it('names the first blocker only when it may be named', () => {
+		const project = plan.steps[1];
+		expect(view.blocker(false)?.key).toBe('TIProjectTemplate:3');
+		const entity = { ...project.entity, spoiler: true };
+		const hidden = of({ steps: [plan.steps[0], { ...project, entity }] });
+		expect(hidden.blocker(false)).toBeNull();
+		expect(hidden.blocker(true)).toBe(entity);
+		expect(of({ steps: [plan.steps[0]] }).blocker(true)).toBeNull();
+	});
+
+	it('previews the first steps and keeps what is being researched', () => {
+		const keys = [1, 2, 3, 4, 5, 6, 7].map((i) => `n:${i}`);
+		const v = of({
+			steps: keys.map((key) => ({ ...step(key, 1), active: key === 'n:7' })),
+			next: keys.map((key) => ({ key, unblocks: 0, dependent: null }))
+		});
+		expect(v.next('tech').map((n) => n.key)).toEqual(keys);
+		expect(v.next('tech', false).map((n) => n.key)).toEqual([...keys.slice(0, 5), 'n:7']);
+		expect(v.next('project')).toEqual([]);
+	});
+});
+
+describe('choices', () => {
+	const option = (key: string, estimate: number, tech: number | null, project = 0) => ({
+		entity: ref(key),
+		estimate,
+		change: tech === null ? null : { tech, project }
+	});
+	const choice = (options: PlanChoice['options']) => ({ options }) as PlanChoice;
+
+	it('adds techs and projects up for the whole plan', () => {
+		expect(planChange(option('a', 5, 4500, -500))).toBe(4000);
+		expect(planChange(option('a', 5, null))).toBeNull();
+	});
+
+	it('points out the option that saves the most, if any does', () => {
+		const chosen = option('b', 500, null);
+		expect(cheaperOption(choice([option('a', 5000, 4500), chosen]))).toBeNull();
+		expect(cheaperOption(choice([option('a', 500, -0.2), chosen]))).toBeNull();
+		const best = option('d', 600, -200, -50);
+		expect(cheaperOption(choice([option('c', 550, -200), chosen, best]))).toBe(best);
 	});
 });
 

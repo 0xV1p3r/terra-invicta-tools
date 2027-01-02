@@ -9,13 +9,13 @@
 	import Plus from '@lucide/svelte/icons/plus';
 	import Target from '@lucide/svelte/icons/target';
 	import Undo2 from '@lucide/svelte/icons/undo-2';
-	import X from '@lucide/svelte/icons/x';
 	import type { EntityRef } from '#lib/api.ts';
 	import { campaign, type PendingUnmark } from '#lib/campaign.svelte.ts';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { readableKey } from '#lib/format.ts';
+	import { spoilersShown } from '#lib/spoilers.svelte.ts';
 	import { sectionHeading } from '#lib/components/styles.ts';
+	import GoalButton from './GoalButton.svelte';
 	import { STATUS_ICONS } from './plan-ui.svelte.ts';
 
 	let { entity, repeatable = false }: { entity: EntityRef; repeatable?: boolean } = $props();
@@ -23,6 +23,8 @@
 	const actions = $derived(campaign.actionsFor(entity.key));
 	const status = $derived(actions.status);
 	const StatusIcon = $derived(status ? STATUS_ICONS[status] : null);
+	/** Why the save has not unlocked it, if that is what it waits for. */
+	const hint = $derived(campaign.view.hint(entity.key));
 	const stepNumber = $derived(campaign.view.stepNumber(entity.key));
 	const count = $derived(campaign.view.completions(entity.key));
 	/** Same size as the detail panel's tree actions above, which share this 2-column grid. */
@@ -78,7 +80,7 @@
 						? 'fill-current'
 						: 'text-muted-foreground'}"
 				/>
-				{campaign.view.label(status)}
+				{campaign.view.label(entity.key)}
 			</span>
 		{:else if actions.planPending && campaign.loading}
 			<span class="flex items-center gap-1.5 text-muted-foreground">
@@ -95,6 +97,7 @@
 			</span>
 		{/if}
 	</div>
+	{#if hint}<p class="text-xs text-muted-foreground">{hint}</p>{/if}
 	{#if status && status !== 'unobtainable' && repeatable}
 		<div
 			class="flex items-center justify-between gap-2 text-sm"
@@ -163,26 +166,13 @@
 				{/if}
 			{/if}
 		{/if}
-		{#if actions.goal}
-			<Button
-				variant="outline"
-				size="sm"
+		{#if actions.goal || actions.canAddGoal}
+			<GoalButton
+				keys={[entity.key]}
 				class={action}
 				disabled={busy}
-				onclick={() => run(() => campaign.removeGoal(entity.key))}
-			>
-				<X /> Remove goal
-			</Button>
-		{:else if actions.canAddGoal}
-			<Button
-				variant="outline"
-				size="sm"
-				class={action}
-				disabled={busy}
-				onclick={() => run(() => campaign.addGoal(entity.key))}
-			>
-				<Target /> Add goal
-			</Button>
+				onerror={(e) => (campaign.error = e)}
+			/>
 		{/if}
 	</div>
 </section>
@@ -204,7 +194,7 @@
 				</AlertDialog.Description>
 			</AlertDialog.Header>
 			<ul class="max-h-48 list-disc overflow-y-auto pl-5 text-sm">
-				{#each keys as key (key)}<li>{readableKey(key)}</li>{/each}
+				{#each keys as key (key)}<li>{campaign.view.name(key, spoilersShown())}</li>{/each}
 			</ul>
 			<AlertDialog.Footer>
 				<AlertDialog.Cancel>Cancel</AlertDialog.Cancel>

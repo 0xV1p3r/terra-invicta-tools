@@ -4,6 +4,7 @@
 use std::fmt::Write as _;
 use std::io::Read as _;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use sha2::{Digest, Sha256};
 
@@ -209,6 +210,24 @@ pub fn write_json(path: &Path, value: &Value, compact: bool) -> Result<()> {
     std::fs::write(path, dumps(value, compact)?).map_err(|e| io_error(path, e))
 }
 
+/// Write `dest` by having `write` fill a temporary file next to it, then renaming that over
+/// `dest`. Readers see the old or the new file, never a partial one; an existing `dest`
+/// (perhaps a hard link into a previous build) is replaced, never written through, and a failed
+/// write leaves it as it was.
+pub(crate) fn write_replacing(dest: &Path, write: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let parent = dest.parent().ok_or_else(|| Error::Other(format!("{}: no parent directory", dest.display())))?;
+    std::fs::create_dir_all(parent).map_err(|e| io_error(parent, e))?;
+    let name = dest.file_name().unwrap_or_default().to_string_lossy();
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp = parent.join(format!(".{name}.{}-{n}.tmp", std::process::id()));
+    let r = write(&tmp).and_then(|()| std::fs::rename(&tmp, dest).map_err(|e| io_error(dest, e)));
+    if r.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    r
+}
+
 pub(crate) fn io_error(path: &Path, source: std::io::Error) -> Error {
     Error::Io {
         context: path.display().to_string(),
@@ -245,6 +264,20 @@ fn hex(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
     use crate::jsonc::parse;
+
+    #[test]
+    fn failed_index_write_preserves_previous_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("index.json");
+        std::fs::write(&dest, b"{}").unwrap();
+        let result = write_replacing(&dest, |tmp| {
+            std::fs::write(tmp, b"{").unwrap();
+            Err(Error::Other("interrupted".into()))
+        });
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(dest).unwrap(), b"{}");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 
     #[test]
     fn canonical_record_order() {

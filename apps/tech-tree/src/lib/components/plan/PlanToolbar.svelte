@@ -1,49 +1,45 @@
 <script lang="ts">
-	// Toolbar groups of the plan page: the campaign menu (pick, create, import, rename, delete),
-	// "Update from save" for imported campaigns, and the "Completed" filter of the full tree.
+	// Toolbar groups of the plan page: the campaign menu (pick, create, import, link a save, undo
+	// its update, rename, delete), "Update from save" for imported campaigns, and the "Completed"
+	// filter of the full tree.
+	import { onDestroy } from 'svelte';
+	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import CircleCheck from '@lucide/svelte/icons/circle-check';
 	import FileInput from '@lucide/svelte/icons/file-input';
+	import Link from '@lucide/svelte/icons/link';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import CircleOff from '@lucide/svelte/icons/circle-off';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Route from '@lucide/svelte/icons/route';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
+	import Undo2 from '@lucide/svelte/icons/undo-2';
 	import type { Campaign } from '#lib/api.ts';
 	import { campaign } from '#lib/campaign.svelte.ts';
 	import Pill, { pillItem, pillToggle, segmented } from '#lib/components/toolbar/Pill.svelte';
+	import { scopeLabel } from '#lib/components/scope/names.ts';
 	import Tip from '#lib/components/toolbar/Tip.svelte';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
+	import { saveUpdate } from '#lib/save-update.svelte.ts';
 	import { settings } from '#lib/settings.svelte.ts';
 	import { app } from '#lib/state.svelte.ts';
 	import CampaignDialog from './CampaignDialog.svelte';
 	import { planUi } from './plan-ui.svelte.ts';
+	import SaveUpdateDialog from './SaveUpdateDialog.svelte';
 
 	let renameOpen = $state(false);
 	let renaming = $state.raw<Campaign | null>(null);
 	let deleting = $state.raw<Campaign | null>(null);
-	let updating = $state(false);
 
 	const label = $derived(campaign.active?.name ?? 'No campaign');
-	const scopeLabel = (c: Campaign) =>
-		[
-			app.meta?.scenarios.find((s) => s.name === c.scenario)?.label ?? c.scenario,
-			app.meta?.factions.find((f) => f.name === c.faction)?.label ?? c.faction
-		].join(' · ');
 	const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
-	async function updateFromSave() {
-		updating = true;
-		try {
-			await campaign.updateFromSave();
-		} finally {
-			updating = false;
-		}
-	}
+	// The way back lasts until the plan page is left.
+	onDestroy(() => (planUi.origin = null));
 
 	/** Completed research of the active campaign: shown, or hidden/dimmed per the filter mode. */
 	const completedTip = $derived(
@@ -53,11 +49,21 @@
 	);
 </script>
 
+{#if planUi.origin}
+	<Button
+		variant="ghost"
+		size="sm"
+		class="{pillItem} gap-1.5 font-normal"
+		onclick={() => planUi.goBack()}
+	>
+		<ArrowLeft /> Back to {planUi.origin.label}
+	</Button>
+{/if}
 <Pill aria-label="Campaign">
 	<DropdownMenu.Root>
 		<Tip
 			text={campaign.active
-				? `Campaign: ${campaign.active.name} (${scopeLabel(campaign.active)})`
+				? `Campaign: ${campaign.active.name} (${scopeLabel(campaign.active.scenario, campaign.active.faction)})`
 				: 'Plan research for a campaign'}
 		>
 			<DropdownMenu.Trigger>
@@ -76,7 +82,7 @@
 								<span class="font-medium">{label}</span>{#if campaign.active}<span
 										class="text-muted-foreground"
 									>
-										{` · ${scopeLabel(campaign.active)}`}
+										{` · ${scopeLabel(campaign.active.scenario, campaign.active.faction)}`}
 									</span>{/if}
 							</span>
 						</span>
@@ -97,7 +103,9 @@
 							<DropdownMenu.RadioItem value={c.id} closeOnSelect disabled={!c.id}>
 								<span class="grid min-w-0">
 									<span class="truncate">{c.name}</span>
-									<span class="truncate text-xs text-muted-foreground">{scopeLabel(c)}</span>
+									<span class="truncate text-xs text-muted-foreground">
+										{scopeLabel(c.scenario, c.faction)}
+									</span>
 								</span>
 							</DropdownMenu.RadioItem>
 						{/each}
@@ -109,10 +117,21 @@
 				<Plus /> New campaign…
 			</DropdownMenu.Item>
 			<DropdownMenu.Item onSelect={() => campaign.importSaveFile()}>
-				<FileInput /> Import from save…
+				<FileInput /> Import save as new campaign…
 			</DropdownMenu.Item>
 			{#if campaign.active}
 				{@const active = campaign.active}
+				<DropdownMenu.Separator />
+				<DropdownMenu.Item onSelect={() => saveUpdate.choose()}>
+					<Link />
+					{active.save ? 'Choose another save…' : 'Link save…'}
+				</DropdownMenu.Item>
+				{#if active.previous}
+					<DropdownMenu.Item onSelect={() => saveUpdate.previewUndo()}>
+						<Undo2 /> Undo last save update…
+					</DropdownMenu.Item>
+				{/if}
+				<DropdownMenu.Separator />
 				<DropdownMenu.Item
 					onSelect={() => {
 						renaming = active;
@@ -134,18 +153,17 @@
 	{#if campaign.active?.save}
 		{@const save = campaign.active.save}
 		<Tip
-			text="Update from save: reload completed research from {fileName(
+			text="Update from save: preview what changed in {fileName(
 				save.path
-			)} (saved {save.gameDate})"
+			)} (imported at {save.gameDate})"
 		>
 			<Button
 				variant="ghost"
 				size="sm"
 				class="{pillItem} gap-1.5 font-normal"
-				disabled={updating}
-				onclick={updateFromSave}
+				onclick={() => saveUpdate.refresh()}
 			>
-				<RefreshCw class={updating ? 'animate-spin' : ''} /> Update from save
+				<RefreshCw /> Update from save
 			</Button>
 		</Tip>
 	{/if}
@@ -178,6 +196,7 @@
 
 <CampaignDialog bind:open={planUi.creating} />
 <CampaignDialog bind:open={renameOpen} {renaming} />
+<SaveUpdateDialog />
 
 <AlertDialog.Root
 	open={deleting !== null}

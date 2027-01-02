@@ -30,8 +30,8 @@ export type ViewKind = ViewSpec['kind'];
 /** What the tree canvas shows: the tree page's view, or the plan page's path. */
 export type CanvasView = ViewSpec | { kind: 'path' };
 
-/** Top-level page: the research tree, the research plan or the solar system map. */
-export type Page = 'tree' | 'plan' | 'map';
+/** Top-level page: the research tree, the research plan, equipment or the solar system map. */
+export type Page = 'tree' | 'plan' | 'equipment' | 'map';
 
 /** The plan page's canvas: only the research the plan still needs, or the whole tree. */
 export type PlanCanvas = 'path' | 'full';
@@ -40,17 +40,44 @@ export type PlanCanvas = 'path' | 'full';
 const MAP_TEMPLATES = ['TISpaceBodyTemplate:', 'TINavigableTemplate:'];
 export const isMapKey = (key: EntityKey) => MAP_TEMPLATES.some((t) => key.startsWith(t));
 
-/** A history step: the page, the view and the entity selected in it. */
-interface HistoryEntry {
+/**
+ * Identity of a canvas view: views with equal keys show the same tree (field order, proxies
+ * and option objects don't matter).
+ */
+export function viewKey(view: CanvasView): string {
+	switch (view.kind) {
+		case 'full':
+			return `full:${view.layout}`;
+		case 'subtree':
+			return `subtree:${view.direction}:${view.alternatives ? 'alternatives' : 'required'}:${view.root}`;
+		case 'focus':
+			return `focus:${view.root}`;
+		case 'path':
+			return 'path';
+	}
+}
+
+/** Where the app is: the page, the tree page's view, the plan page's canvas and the selection. */
+interface Place {
 	page: Page;
 	view: ViewSpec;
 	planCanvas: PlanCanvas;
 	selected: EntityKey | null;
+}
+
+/** A history step: a place, and whether its selection was a node of the canvas. */
+interface HistoryEntry extends Place {
 	/** The selection was a node of the tree, so restoring it centers on it again. */
 	inTree: boolean;
 }
 
-const sameView = (a: ViewSpec, b: ViewSpec) => JSON.stringify(a) === JSON.stringify(b);
+/** Whether two places look the same (the plan canvas only matters on the plan page). */
+const samePlace = (a: Place, b: Place) =>
+	a.page === b.page &&
+	a.selected === b.selected &&
+	viewKey(a.view) === viewKey(b.view) &&
+	(a.page !== 'plan' || a.planCanvas === b.planCanvas);
+
 const HISTORY_LIMIT = 100;
 
 const PLAN_CANVAS_KEY = 'ti-tech-tree:plan-view';
@@ -127,12 +154,18 @@ class AppState {
 		return this.page === 'plan' && campaign.scope !== null;
 	}
 
+	/** The equipment page shows the active campaign's scope and distances (else the scope bar's). */
+	equipmentInCampaign = $state(true);
+
 	/**
-	 * The scope the current page shows its data in: the campaign's on the plan page, else the
-	 * scope bar's. The language is always the one from the settings.
+	 * The scope the current page shows its data in: the campaign's on the plan page (and on the
+	 * equipment page, see `equipmentInCampaign`), else the scope bar's. The language is always the
+	 * one from the settings.
 	 */
 	get dataScope(): ScopeArgs {
-		const plan = this.page === 'plan' ? campaign.scope : null;
+		const inCampaign =
+			this.page === 'plan' || (this.page === 'equipment' && this.equipmentInCampaign);
+		const plan = inCampaign ? campaign.scope : null;
 		return plan ? { ...plan, lang: this.scope.lang } : this.scope;
 	}
 
@@ -208,10 +241,11 @@ class AppState {
 
 	/** Show `next` on the tree page, recording where we came from (page included) in the history. */
 	go(next: ViewSpec) {
-		if (sameView(next, this.view) && this.page === 'tree') return;
-		this.record();
-		this.page = 'tree';
-		this.setView(next);
+		this.moveTo({ page: 'tree', view: next });
+	}
+
+	showPage(page: Page) {
+		this.moveTo({ page });
 	}
 
 	/** Change options of the current view without a history step. */
@@ -220,28 +254,38 @@ class AppState {
 	}
 
 	goBack() {
-		const prev = this.back.at(-1);
-		if (!prev) return;
-		this.forward = [...this.forward, this.current()];
-		this.back = this.back.slice(0, -1);
-		this.restore(prev);
+		this.travel('back');
 	}
 
 	goForward() {
-		const next = this.forward.at(-1);
-		if (!next) return;
-		this.back = [...this.back, this.current()];
-		this.forward = this.forward.slice(0, -1);
-		this.restore(next);
+		this.travel('forward');
+	}
+
+	/** Step through the history: the current place goes on the other stack. */
+	private travel(direction: 'back' | 'forward') {
+		const from = direction;
+		const to = direction === 'back' ? 'forward' : 'back';
+		const entry = this[from].at(-1);
+		if (!entry) return;
+		this[to] = [...this[to], this.current()];
+		this[from] = this[from].slice(0, -1);
+		this.restore(entry);
+	}
+
+	private place(): Place {
+		return {
+			page: this.page,
+			view: this.view,
+			planCanvas: this.planCanvas,
+			selected: this.selected
+		};
 	}
 
 	private current(): HistoryEntry {
 		const selected = this.selected;
 		return {
-			page: this.page,
+			...this.place(),
 			view: $state.snapshot(this.view),
-			planCanvas: this.planCanvas,
-			selected,
 			inTree: selected !== null && this.treeKeys.has(selected)
 		};
 	}
@@ -250,6 +294,22 @@ class AppState {
 	private record() {
 		this.back = [...this.back.slice(-HISTORY_LIMIT + 1), this.current()];
 		this.forward = [];
+	}
+
+	/**
+	 * Move to another place (what `target` leaves out stays), recording a history step when it
+	 * differs from the current one. Every navigation goes through here, so history steps are
+	 * recorded the same way whatever changed.
+	 */
+	private moveTo(target: Partial<Place>) {
+		const here = this.place();
+		const next: Place = { ...here, ...target };
+		if (samePlace(here, next)) return;
+		this.record();
+		this.page = next.page;
+		if (viewKey(next.view) !== viewKey(here.view)) this.setView(next.view);
+		if (next.planCanvas !== here.planCanvas) this.setPlanCanvas(next.planCanvas);
+		this.selected = next.selected;
 	}
 
 	private setView(next: ViewSpec) {
@@ -265,11 +325,10 @@ class AppState {
 	private restore({ page, view, planCanvas, selected, inTree }: HistoryEntry) {
 		this.page = page;
 		this.setView(view);
-		if (page === 'plan') this.setPlanCanvas(planCanvas);
+		if (page === 'plan' && planCanvas !== this.planCanvas) this.setPlanCanvas(planCanvas);
 		this.selected = selected;
 		if (selected) this.panelOpen = true;
-		const shown = this.canvasView;
-		this.focus = inTree ? selected : 'root' in shown ? shown.root : null;
+		this.focus = inTree ? selected : this.root;
 		if (selected && isMapKey(selected)) this.mapFocus = selected;
 	}
 
@@ -283,7 +342,10 @@ class AppState {
 	/** Body or Lagrange point the map should show and center on next. */
 	mapFocus = $state<EntityKey | null>(null);
 
-	/** Keys of the nodes currently loaded in the tree view (set by the canvas). */
+	/**
+	 * Keys of the nodes of the canvas's current view (set by the canvas); empty while a view it
+	 * has not shown yet loads, so they never describe another view.
+	 */
 	treeKeys = $state.raw<ReadonlySet<EntityKey>>(new Set());
 	/** Detail panel visibility. */
 	panelOpen = $state(true);
@@ -294,41 +356,50 @@ class AppState {
 	 * previous entity (selecting on the canvas or the map is not).
 	 */
 	navigate(ref: Pick<EntityRef, 'key' | 'kind'>) {
-		const research = ref.kind === 'tech' || ref.kind === 'project';
+		const { key } = ref;
 		this.panelOpen = true;
-		if (isMapKey(ref.key)) {
-			if (ref.key !== this.selected || this.page !== 'map') this.record();
-			this.page = 'map';
-			this.selected = ref.key;
-			this.mapFocus = ref.key;
+		if (isMapKey(key)) {
+			this.moveTo({ page: 'map', selected: key });
+			this.mapFocus = key;
 			return;
 		}
-		// The plan page keeps research on its own canvas: the whole tree when it isn't on the path.
-		if (research && this.planning) {
-			if (ref.key !== this.selected) this.record();
-			if (this.planCanvas === 'path' && !this.treeKeys.has(ref.key)) this.setPlanCanvas('full');
-			this.selected = ref.key;
-			this.focus = ref.key;
+		if (ref.kind !== 'tech' && ref.kind !== 'project') {
+			// Shown in the panel only, on whichever page is open.
+			this.moveTo({ selected: key });
 			return;
 		}
-		// Record before switching pages, so Back returns to the page we came from.
-		if (research && this.view.kind === 'focus') return this.openFocus(ref.key);
-		if (research && this.view.kind !== 'full' && !this.treeKeys.has(ref.key)) this.showFullTree();
-		else if (ref.key !== this.selected || (research && this.page !== 'tree')) this.record();
-		if (research) this.page = 'tree';
-		this.selected = ref.key;
-		if (research) this.focus = ref.key;
+		if (this.planning) {
+			// The plan page keeps research on its own canvas: the whole tree when it isn't on the path.
+			// Without keys (the path is loading, or empty) the canvas decides once it has the path.
+			const offPath =
+				this.planCanvas === 'path' && this.treeKeys.size > 0 && !this.treeKeys.has(key);
+			this.moveTo(offPath ? { selected: key, planCanvas: 'full' } : { selected: key });
+		} else {
+			// The focus view re-roots on it; a sub-tree without it gives way to the full tree.
+			const view: ViewSpec =
+				this.view.kind === 'focus'
+					? { kind: 'focus', root: key }
+					: this.view.kind === 'subtree' && !this.treeKeys.has(key)
+						? { kind: 'full', layout: this.fullLayout }
+						: this.view;
+			this.moveTo({ page: 'tree', view, selected: key });
+		}
+		this.focus = key;
 	}
 
 	openSubtree(root: EntityKey, direction: Direction = 'up') {
-		this.go({ kind: 'subtree', root, direction, alternatives: this.subtreeAlternatives });
-		this.selected = root;
+		const view: ViewSpec = {
+			kind: 'subtree',
+			root,
+			direction,
+			alternatives: this.subtreeAlternatives
+		};
+		this.moveTo({ page: 'tree', view, selected: root });
 		this.focus = root;
 	}
 
 	openFocus(root: EntityKey) {
-		this.go({ kind: 'focus', root });
-		this.selected = root;
+		this.moveTo({ page: 'tree', view: { kind: 'focus', root }, selected: root });
 		this.focus = root;
 	}
 
@@ -339,7 +410,8 @@ class AppState {
 
 	/** Forget the old data's view, selection, history and filters (on a data switch). */
 	resetData() {
-		this.showFullTree();
+		this.page = 'tree';
+		this.setView({ kind: 'full', layout: this.fullLayout });
 		this.selected = null;
 		this.focus = null;
 		this.mapSystem = null;
