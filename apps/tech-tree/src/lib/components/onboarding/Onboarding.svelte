@@ -4,7 +4,7 @@
 	import FolderSearch from '@lucide/svelte/icons/folder-search';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
-	import { api, mockOnboarding, type ExtractArgs } from '#lib/api.ts';
+	import { mockOnboarding, type ExtractArgs } from '#lib/api.ts';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
@@ -37,24 +37,12 @@
 		});
 	});
 
-	async function useAnotherInstall() {
-		busy = 'install';
+	async function pick(kind: 'install' | 'data') {
+		busy = kind;
 		pickError = '';
 		try {
-			const path = await api.pickFolder('Choose the Terra Invicta folder', extraction.game?.root);
-			if (path) extraction.choose(await api.inspectGame(path));
-		} catch (cause) {
-			pickError = String(cause);
-		} finally {
-			busy = null;
-		}
-	}
-
-	async function useExtractedData() {
-		busy = 'data';
-		pickError = '';
-		try {
-			await chooseDataDir();
+			if (kind === 'install') await extraction.chooseInstall();
+			else await chooseDataDir();
 		} catch (cause) {
 			pickError = String(cause);
 		} finally {
@@ -69,7 +57,9 @@
 	<div class="grid w-full max-w-xl gap-6">
 		<header class="grid gap-4">
 			<h1><img src={wordmark} alt="Terra Invicta Tools" class="h-14 w-auto" /></h1>
-			<p class="text-muted-foreground">These tools are built from your own copy of the game.</p>
+			<p class="text-muted-foreground">
+				Choose your installed game to build the research tree, wiki and map.
+			</p>
 		</header>
 
 		<Card.Root>
@@ -118,7 +108,7 @@
 								<Download /> Extract game data
 							</Button>
 						{:else}
-							<Button disabled={busy !== null} onclick={useAnotherInstall}>
+							<Button disabled={busy !== null} onclick={() => pick('install')}>
 								{#if busy === 'install'}<LoaderCircle class="animate-spin" />{:else}<FolderSearch
 									/>{/if}
 								Choose game folder…
@@ -136,7 +126,7 @@
 							size="sm"
 							class="-ml-2.5"
 							disabled={busy !== null}
-							onclick={useAnotherInstall}
+							onclick={() => pick('install')}
 						>
 							{#if busy === 'install'}<LoaderCircle class="animate-spin" />{:else}<FolderSearch
 								/>{/if}
@@ -148,10 +138,10 @@
 						size="sm"
 						class={game ? '' : '-ml-2.5'}
 						disabled={busy !== null}
-						onclick={useExtractedData}
+						onclick={() => pick('data')}
 					>
 						{#if busy === 'data'}<LoaderCircle class="animate-spin" />{:else}<FolderOpen />{/if}
-						I already have extracted data…
+						Open extracted data…
 					</Button>
 				</Card.Footer>
 			{/if}

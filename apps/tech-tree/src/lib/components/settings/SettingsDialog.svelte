@@ -79,7 +79,7 @@
 	const LATEST = 'latest';
 	let builds = $state.raw<BuildInfo[]>([]);
 	/** Bytes per build directory; filled after the list (walking the folders takes a moment). */
-	let sizes = $state.raw<Record<string, number>>({});
+	let sizes = $state.raw<Record<string, number> | null>(null);
 	let switching = $state(false);
 	let dataError = $state('');
 	/** Bumped after deleting a build, to reload the list. */
@@ -91,18 +91,17 @@
 		if (!open) return;
 		let stale = false;
 		api.listBuilds().then(
-			(result) => {
-				if (!stale) builds = result;
+			async (result) => {
+				if (stale) return;
+				builds = result;
+				sizes = null;
+				if (builds.length < 2) return;
+				const usage = await api.getBuildSizes().catch(() => []);
+				if (!stale) sizes = Object.fromEntries(usage.map((s) => [s.dir, s.bytes]));
 			},
 			(cause) => {
 				if (!stale) dataError = String(cause);
 			}
-		);
-		api.getBuildSizes().then(
-			(result) => {
-				if (!stale) sizes = Object.fromEntries(result.map((s) => [s.dir, s.bytes]));
-			},
-			() => {}
 		);
 		void extraction.detect();
 		return () => {
@@ -122,7 +121,7 @@
 	}
 
 	function deleteSummary(build: BuildInfo) {
-		const size = sizes[build.dir];
+		const size = sizes?.[build.dir];
 		return `${buildLabel(build, build.buildId)}${size === undefined ? '' : `, ${formatBytes(size)}`}`;
 	}
 
@@ -286,7 +285,7 @@
 									{#if extraction.game}
 										{gameLabel(extraction.game)}. Extracting again replaces the data of this build.
 									{:else if extraction.detected}
-										No Terra Invicta install found.
+										Choose the folder containing TerraInvicta_Data.
 									{:else}
 										Looking for Terra Invicta…
 									{/if}
@@ -296,10 +295,11 @@
 								variant="outline"
 								size="sm"
 								aria-describedby="setting-extract"
-								disabled={switching || extraction.running || !extraction.game}
-								onclick={extractAgain}
+								disabled={switching || extraction.running || !extraction.detected}
+								onclick={() =>
+									extraction.game ? extractAgain() : run(() => extraction.chooseInstall())}
 							>
-								<RotateCcw /> Extract again
+								{#if extraction.game}<RotateCcw /> Extract again{:else}Choose game folder…{/if}
 							</Button>
 						</div>
 						<ExtractOptions disabled={extraction.running} />
@@ -320,7 +320,11 @@
 											<span class="grid min-w-0">
 												<span class="truncate">{buildLabel(build, build.buildId)}</span>
 												<span class="text-xs text-muted-foreground">
-													{sizes[build.dir] === undefined ? '…' : formatBytes(sizes[build.dir])}
+													{sizes === null
+														? '…'
+														: sizes[build.dir] === undefined
+															? 'Size unavailable'
+															: formatBytes(sizes[build.dir])}
 												</span>
 											</span>
 											{#if build.loaded}

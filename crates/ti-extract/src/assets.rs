@@ -7,16 +7,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{BufWriter, Read};
+use std::io::BufWriter;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
 use ti_unity::{Bundle as UnityBundle, Image, Mode, SerializedFile, Sprite, Texture2D, class_id};
 
+use crate::output::{sha256_file, write_replacing};
 use crate::{Error, ImageFormat, Progress, Result};
 
 /// TextMeshPro sprite asset behind `<sprite name="…">` tags in localized text.
@@ -262,37 +262,6 @@ fn plan(resources: &BTreeSet<String>, bundles: &BTreeMap<String, Bundle>) -> (Pl
     }
     plan.retain(|_, stems| !stems.is_empty());
     (plan, missing)
-}
-
-fn sha256_file(path: &Path) -> Result<String> {
-    let mut f = fs::File::open(path).map_err(|e| io_err(path.display(), e))?;
-    let mut h = Sha256::new();
-    let mut buf = vec![0; 1 << 20];
-    loop {
-        let n = f.read(&mut buf).map_err(|e| io_err(path.display(), e))?;
-        if n == 0 {
-            break;
-        }
-        h.update(&buf[..n]);
-    }
-    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
-}
-
-/// Write `dest` by having `write` fill a temporary file next to it, then renaming that over
-/// `dest`. An existing `dest` (perhaps a hard link into a previous build) is replaced, never
-/// written through, and a failed write leaves it as it was.
-fn write_replacing(dest: &Path, write: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let parent = dest.parent().ok_or_else(|| Error::Other(format!("{}: no parent directory", dest.display())))?;
-    fs::create_dir_all(parent).map_err(|e| io_err(parent.display(), e))?;
-    let name = dest.file_name().unwrap_or_default().to_string_lossy();
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let tmp = parent.join(format!(".{name}.{}-{n}.tmp", std::process::id()));
-    let r = write(&tmp).and_then(|()| fs::rename(&tmp, dest).map_err(|e| io_err(dest.display(), e)));
-    if r.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    r
 }
 
 fn save(image: &Image, dest: &Path, format: ImageFormat) -> Result<()> {

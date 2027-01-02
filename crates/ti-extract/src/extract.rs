@@ -8,7 +8,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use crate::assets::{self, AssetOptions, Previous};
 use crate::game::{APP_ID, file_name, rel_posix, subdirs};
 use crate::jsonc::{self, Value, object};
-use crate::output::{RecordContext, canonical_record, io_error, sha256_bytes, write_json, write_str};
+use crate::output::{RecordContext, canonical_record, io_error, sha256_bytes, write_json, write_replacing, write_str};
 use crate::{Error, ExtractOptions, ExtractReport, FORMAT_VERSION, GameInstall, Images, Progress, Result, Stage, locale, schema, templates};
 
 /// Builds with a `manifest.json`, sorted by directory name. Hidden directories (`.<id>.partial`,
@@ -98,14 +98,29 @@ fn write_index(data_dir: &Path) -> Result<()> {
     }
     builds.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
     let latest = builds.last().map(|(_, dir, _)| dir.clone());
-    write_json(
-        &data_dir.join("index.json"),
-        &object([
-            ("latest", latest.into()),
-            ("builds", Value::Array(builds.into_iter().map(|(_, _, e)| e).collect())),
-        ]),
-        false,
-    )
+    // Replaced, not rewritten in place: the app may read it meanwhile, and a crash must not
+    // leave a truncated index.
+    write_replacing(&data_dir.join("index.json"), |tmp| {
+        write_json(
+            tmp,
+            &object([
+                ("latest", latest.into()),
+                ("builds", Value::Array(builds.into_iter().map(|(_, _, e)| e).collect())),
+            ]),
+            false,
+        )
+    })
+}
+
+/// Delete a set-aside build, its manifest first: a deletion cut short must not leave a folder
+/// that looks complete, which a later run would restore.
+fn remove_set_aside(old: &Path) -> Result<()> {
+    let manifest = old.join("manifest.json");
+    match std::fs::remove_file(&manifest) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io_error(&manifest, e)),
+        _ => {}
+    }
+    std::fs::remove_dir_all(old).map_err(|e| io_error(old, e))
 }
 
 /// `json.dumps(map, sort_keys=True)` with Python's default separators and `ensure_ascii`.
@@ -196,6 +211,13 @@ pub fn run(install: &GameInstall, opts: &ExtractOptions, progress: &mut dyn FnMu
 
     let lock = DataDirLock::acquire(data_dir)?;
     let final_dir = data_dir.join(&build_id);
+    let old = data_dir.join(format!(".{build_id}.old"));
+    // A run killed between moving the build aside and moving its replacement in left no build:
+    // put the complete one back rather than deleting it below.
+    if !final_dir.exists() && old.join("manifest.json").is_file() {
+        std::fs::rename(&old, &final_dir).map_err(|e| io_error(&old, e))?;
+        run.log(format!("restored build {build_id} from an interrupted extraction"));
+    }
     if final_dir.exists() && !final_dir.join("manifest.json").is_file() {
         return Err(Error::Other(format!(
             "refusing to replace directory {}: no manifest.json found",
@@ -232,9 +254,8 @@ pub fn run(install: &GameInstall, opts: &ExtractOptions, progress: &mut dyn FnMu
 
     // Swap the old build aside before moving the new one in, so a failure never leaves no build;
     // delete it only once the new build is in place.
-    let old = data_dir.join(format!(".{build_id}.old"));
     if old.exists() {
-        std::fs::remove_dir_all(&old).map_err(|e| io_error(&old, e))?;
+        remove_set_aside(&old)?;
     }
     let replaced = final_dir.exists();
     if replaced {
@@ -249,7 +270,7 @@ pub fn run(install: &GameInstall, opts: &ExtractOptions, progress: &mut dyn FnMu
     }
     if replaced {
         // Best effort: a leftover is removed by the next run of this build.
-        let _ = std::fs::remove_dir_all(&old);
+        let _ = remove_set_aside(&old);
     }
     lock.write_index()?;
 

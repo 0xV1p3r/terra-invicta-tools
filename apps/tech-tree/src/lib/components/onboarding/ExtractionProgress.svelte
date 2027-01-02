@@ -8,7 +8,8 @@
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Progress } from '#lib/components/ui/progress/index.js';
-	import { extraction, STAGES } from '#lib/extraction.svelte.ts';
+	import { STAGES } from '#lib/extraction-progress.ts';
+	import { extraction } from '#lib/extraction.svelte.ts';
 
 	interface Props {
 		/** Run the last extraction again. */
@@ -29,11 +30,11 @@
 			target.focus();
 	});
 
-	const current = $derived(STAGES.findIndex((s) => s.id === extraction.stage));
+	const current = $derived(STAGES.findIndex((s) => s.id === extraction.progress.stage));
 	const stageLabel = $derived(current >= 0 ? STAGES[current].label : 'Starting');
 	const count = $derived(
-		extraction.total > 1
-			? `${extraction.done.toLocaleString('en-US')} / ${extraction.total.toLocaleString('en-US')}`
+		extraction.progress.total > 1
+			? `${extraction.progress.done.toLocaleString('en-US')} / ${extraction.progress.total.toLocaleString('en-US')}`
 			: ''
 	);
 	/** Announced when the phase changes; step counts change too often to read out. */
@@ -89,10 +90,10 @@
 	{#if extraction.running}
 		<div class="grid gap-2">
 			<Progress
-				value={extraction.percent}
+				value={extraction.progress.percent}
 				class="h-1.5 [&>[data-slot=progress-indicator]]:transition-transform [&>[data-slot=progress-indicator]]:duration-200 [&>[data-slot=progress-indicator]]:ease-linear motion-reduce:[&>[data-slot=progress-indicator]]:transition-none"
 				aria-label="Overall extraction progress"
-				aria-valuetext={`${Math.round(extraction.percent)}% overall, ${stageLabel}`}
+				aria-valuetext={`${Math.round(extraction.progress.percent)}% overall, ${stageLabel}`}
 			/>
 			<div class="flex min-w-0 items-baseline justify-between gap-3 text-xs text-muted-foreground">
 				<span class="truncate" title={extraction.label ?? undefined}>

@@ -329,3 +329,39 @@ fn stale_partial_is_removed_and_deep_templates_report_parse_errors() {
     assert!(!output.join("test/stale.txt").exists());
     assert!(!output.join(".test.partial").exists());
 }
+
+#[test]
+fn build_set_aside_by_an_interrupted_swap_is_restored() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("game");
+    write(&root, "TerraInvicta_Data/StreamingAssets/Templates/A.json", b"[]");
+    let output = tmp.path().join("out");
+    assert!(extract(&root, &options(&output)).unwrap().extracted);
+    // A run killed between moving the build aside and moving its replacement in.
+    std::fs::rename(output.join("test"), output.join(".test.old")).unwrap();
+    let report = extract(&root, &options(&output)).unwrap();
+    assert!(!report.extracted, "the set-aside build is restored, not redone");
+    assert!(output.join("test/manifest.json").is_file());
+    assert!(!output.join(".test.old").exists());
+    assert_eq!(read(&output.join("index.json"))["latest"], "test");
+    // `index.json` is replaced through a temporary file, which does not linger.
+    let names: Vec<_> = std::fs::read_dir(&output)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert!(names.iter().all(|n| !n.ends_with(".tmp")), "{names:?}");
+}
+
+#[test]
+fn partly_deleted_set_aside_build_is_not_restored() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("game");
+    write(&root, "TerraInvicta_Data/StreamingAssets/Templates/A.json", b"[]");
+    let output = tmp.path().join("out");
+    // Deleting a set-aside build starts with its manifest; the run was killed after that.
+    write(&output, ".test.old/stale.txt", b"stale");
+    assert!(extract(&root, &options(&output)).unwrap().extracted);
+    assert!(output.join("test/manifest.json").is_file());
+    assert!(!output.join("test/stale.txt").exists());
+    assert!(!output.join(".test.old").exists());
+}

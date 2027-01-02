@@ -20,15 +20,6 @@ const STATUS_POLL_MS = 500;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Extraction phases in order, as shown in the progress list. */
-export const STAGES: { id: ExtractStage; label: string }[] = [
-	{ id: 'templates', label: 'Templates' },
-	{ id: 'locale', label: 'Localization' },
-	{ id: 'schema', label: 'Schema' },
-	{ id: 'images', label: 'Images' },
-	{ id: 'finish', label: 'Finish' }
-];
-
 /** Extraction arguments from the saved options. */
 export function extractArgs(game: GameInfo, force = false): ExtractArgs {
 	return {
@@ -44,16 +35,11 @@ class Extraction {
 	game = $state<GameInfo | null>(null);
 	/** Detection has finished at least once. */
 	detected = $state(false);
-	detecting = $state(false);
 
 	running = $state(false);
 	cancelling = $state(false);
-	/** Current phase; null before the first report. */
-	stage = $state<ExtractStage | null>(null);
-	done = $state(0);
-	total = $state(0);
-	percent = $state(0);
-	private progress = initialProgress();
+	progress = $state.raw(initialProgress());
+	private pending = initialProgress();
 	private pendingLabel: string | null = null;
 	private progressTimer: ReturnType<typeof setTimeout> | null = null;
 	/** Label of the current step or the latest log line. */
@@ -69,27 +55,28 @@ class Extraction {
 		return this.error === EXTRACTION_CANCELLED;
 	}
 
-	/** Look for the install once (the saved folder first); `again` repeats the lookup. */
-	detect(again = false): Promise<GameInfo | null> {
-		if (this.detection && !again) return this.detection;
-		this.detecting = true;
-		this.detection = api
+	/** Share one lookup across onboarding, settings and the update notice. */
+	detect() {
+		return (this.detection ??= api
 			.detectGame(settings.gameDir || null)
 			.catch(() => null)
 			.then((game) => {
-				this.game = game;
+				this.game ??= game;
 				this.detected = true;
-				this.detecting = false;
-				return game;
-			});
-		return this.detection;
+				return this.game;
+			}));
 	}
 
-	/** Use the install chosen by the user from now on (and remember its folder). */
 	choose(game: GameInfo) {
 		this.game = game;
+		this.detection = Promise.resolve(game);
 		this.detected = true;
 		settings.gameDir = game.root;
+	}
+
+	async chooseInstall() {
+		const path = await api.pickFolder('Choose the Terra Invicta folder', this.game?.root);
+		if (path) this.choose(await api.inspectGame(path));
 	}
 
 	/**
@@ -102,13 +89,12 @@ class Extraction {
 		this.cancelling = false;
 		this.error = null;
 		this.pendingLabel = null;
-		this.progress = initialProgress();
+		this.pending = initialProgress();
 		this.flushProgress();
-		this.label = null;
 		this.lastArgs = args;
 		try {
 			const result = await api.extractGameData(args, (event) => this.report(event));
-			this.progress = { ...this.progress, percent: 100 };
+			this.pending = { ...this.pending, percent: 100 };
 			return result;
 		} catch (cause) {
 			this.error = this.cancelling ? EXTRACTION_CANCELLED : String(cause);
@@ -151,16 +137,13 @@ class Extraction {
 	private flushProgress() {
 		if (this.progressTimer !== null) clearTimeout(this.progressTimer);
 		this.progressTimer = null;
-		this.stage = this.progress.stage;
-		this.done = this.progress.done;
-		this.total = this.progress.total;
-		this.percent = this.progress.percent;
+		this.progress = this.pending;
 		this.label = this.pendingLabel;
 	}
 
 	private updateProgress(stage: ExtractStage | null, done = 0, total = 0) {
-		const changed = stage !== this.progress.stage;
-		this.progress = advanceProgress(this.progress, stage, done, total);
+		const changed = stage !== this.pending.stage;
+		this.pending = advanceProgress(this.pending, stage, done, total);
 		if (changed) this.flushProgress();
 		else if (this.progressTimer === null)
 			this.progressTimer = setTimeout(() => this.flushProgress(), 100);
@@ -179,11 +162,11 @@ class Extraction {
 				break;
 			case 'step':
 				if (event.label) this.pendingLabel = event.label;
-				this.updateProgress(this.progress.stage, event.done, event.total);
+				this.updateProgress(this.pending.stage, event.done, event.total);
 				break;
 			case 'log':
 				this.pendingLabel = event.message;
-				this.updateProgress(this.progress.stage, this.progress.done, this.progress.total);
+				this.updateProgress(this.pending.stage, this.pending.done, this.pending.total);
 				break;
 		}
 	}
