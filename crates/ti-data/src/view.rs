@@ -97,21 +97,15 @@ pub struct Unlock {
 pub struct View<'d> {
     ds: &'d Dataset,
     scope: Scope,
-    all_scenarios: ScenarioSet,
     graph: OnceLock<ResearchGraph>,
     region_nations: OnceLock<HashMap<EntityId, EntityId>>,
 }
 
 impl Dataset {
     pub fn view(&self, scope: Scope) -> View<'_> {
-        let mut all = ScenarioSet::default();
-        for s in self.scenarios() {
-            all.insert(s.idx);
-        }
         View {
             ds: self,
             scope,
-            all_scenarios: all,
             graph: OnceLock::new(),
             region_nations: OnceLock::new(),
         }
@@ -146,7 +140,7 @@ impl<'d> View<'d> {
             Some(s) => self.ds.selected_index(s, id),
             None => {
                 let presence = self.ds.presence(id);
-                let preferred = self.ds.default_scenario().map(|s| s.idx).filter(|s| presence.contains(*s));
+                let preferred = self.ds.resolution.default.filter(|s| presence.contains(*s));
                 preferred.or_else(|| presence.iter().next()).and_then(|s| self.ds.selected_index(s, id))
             }
         }
@@ -164,7 +158,7 @@ impl<'d> View<'d> {
 
     /// Does the selected faction get to see this entity? (Only projects are faction-locked.)
     pub fn faction_allows(&self, id: EntityId) -> bool {
-        self.scope.faction.is_none() || self.record(id).is_some_and(|r| self.faction_allows_record(id, r))
+        self.scope.faction.is_none() || self.contains(id)
     }
 
     fn faction_allows_record(&self, id: EntityId, record: &Value) -> bool {
@@ -191,7 +185,7 @@ impl<'d> View<'d> {
 
     /// Exists in this scope and is visible to the selected faction.
     pub fn contains(&self, id: EntityId) -> bool {
-        self.variant_index(id).is_some() && self.faction_allows(id)
+        self.record(id).is_some_and(|r| self.faction_allows_record(id, r))
     }
 
     pub fn find(&self, template: &str, data_name: &str) -> Option<EntityId> {
@@ -226,7 +220,7 @@ impl<'d> View<'d> {
         let scenarios = self.ds.presence(id);
         let mut a = Annotations {
             scenarios,
-            scenario_specific: !scenarios.is_empty() && scenarios != self.all_scenarios,
+            scenario_specific: !scenarios.is_empty() && scenarios != self.ds.all_scenarios(),
             varies_by_scenario: self.ds.varies_by_scenario(id),
             from_dlc: self.variant(id).is_some_and(|v| self.ds.layer(v.layer).is_dlc),
             ..Default::default()

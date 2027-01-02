@@ -14,8 +14,8 @@ use ti_data::model::{self, Kind, PartKind};
 use ti_data::text::to_plain_with;
 use ti_data::{EntityId, Texts, View};
 
-use crate::dto::{EntityRef, EntityStats, Stat, StatGroup, StatLinks};
-use crate::refs::entity_ref;
+use crate::dto::{EntityStats, Stat, StatGroup, StatLinks};
+use crate::refs::{entity_ref, icon_file, sprite_file};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Fmt {
@@ -462,17 +462,7 @@ pub fn entity_stats(view: &View<'_>, texts: &Texts, id: EntityId, spoilers: &Has
         return wiki::stats(view, texts, id, spoilers);
     }
     let record = view.record(id)?.as_object()?;
-    let mut b = Builder {
-        view,
-        texts,
-        spoilers,
-        stats: EntityStats {
-            tags: Vec::new(),
-            groups: Vec::new(),
-            notes: Vec::new(),
-            links: Vec::new(),
-        },
-    };
+    let mut b = Builder::new(view, texts, spoilers);
     let mut consumed: HashSet<String> = HashSet::new();
 
     if let Some(tier) = record.get("tier").and_then(Value::as_f64) {
@@ -543,6 +533,33 @@ fn prefixed(prefix: &str, field: &str) -> String {
     format!("{prefix}{first}{}", chars.as_str())
 }
 
+/// A neutral stat without detail or icon.
+fn stat(label: impl Into<String>, value: String, field: impl Into<String>) -> Stat {
+    Stat {
+        label: label.into(),
+        value,
+        detail: None,
+        sentiment: "neutral".into(),
+        icon: None,
+        field: field.into(),
+    }
+}
+
+/// A number, also when stored as a string (`"req power": "0.290"`).
+fn as_number(value: &Value) -> Option<f64> {
+    value.as_f64().or_else(|| value.as_str()?.trim().parse().ok())
+}
+
+/// The strings of an array field.
+fn strs<'r>(record: &'r Map<String, Value>, field: &str) -> impl Iterator<Item = &'r str> {
+    record.get(field).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str)
+}
+
+/// Whether a boolean field is `true`.
+fn flag(record: &Map<String, Value>, field: &str) -> bool {
+    record.get(field).and_then(Value::as_bool) == Some(true)
+}
+
 struct Builder<'a, 'd> {
     view: &'a View<'d>,
     texts: &'a Texts,
@@ -550,7 +567,21 @@ struct Builder<'a, 'd> {
     stats: EntityStats,
 }
 
-impl Builder<'_, '_> {
+impl<'a, 'd> Builder<'a, 'd> {
+    fn new(view: &'a View<'d>, texts: &'a Texts, spoilers: &'a HashSet<EntityId>) -> Self {
+        Builder {
+            view,
+            texts,
+            spoilers,
+            stats: EntityStats {
+                tags: Vec::new(),
+                groups: Vec::new(),
+                notes: Vec::new(),
+                links: Vec::new(),
+            },
+        }
+    }
+
     fn push(&mut self, group: &str, stat: Stat) {
         match self.stats.groups.iter_mut().find(|g| g.label == group) {
             Some(g) => g.stats.push(stat),
@@ -561,11 +592,25 @@ impl Builder<'_, '_> {
         }
     }
 
-    fn icon(&self, icon: &str) -> Option<String> {
-        match icon.strip_prefix("sprite:") {
-            Some(name) => self.view.dataset().sprite(name).map(|a| a.file.clone()),
-            None => Some(icon.to_string()),
+    /// A neutral stat without detail or icon.
+    fn text(&mut self, group: &str, field: &str, label: &str, value: String) {
+        self.push(group, stat(label, value, field));
+    }
+
+    /// A link group of `ids`, unless empty.
+    fn link(&mut self, label: &str, ids: Vec<EntityId>) {
+        if !ids.is_empty() {
+            self.stats.links.push(StatLinks {
+                label: label.into(),
+                entities: ids.into_iter().map(|id| entity_ref(self.view, self.texts, id, self.spoilers)).collect(),
+            });
         }
+    }
+
+    /// A link group of the `template` entities named `names` that exist in this scope.
+    fn link_names<S: AsRef<str>>(&mut self, label: &str, template: &str, names: impl IntoIterator<Item = S>) {
+        let ids = names.into_iter().filter_map(|n| self.view.find(template, n.as_ref())).collect();
+        self.link(label, ids);
     }
 
     /// Localized enum value: `<prefix><value>`, else the humanized value.
@@ -615,7 +660,7 @@ impl Builder<'_, '_> {
     }
 
     fn number(&mut self, spec: &Field, value: &Value, record: &Map<String, Value>) {
-        let Some(v) = value.as_f64().or_else(|| value.as_str().and_then(|s| s.trim().parse().ok())) else {
+        let Some(v) = as_number(value) else {
             return;
         };
         let rand = record.get(&prefixed("rand", spec.field)).and_then(Value::as_f64).filter(|r| *r != 0.0);
@@ -646,7 +691,7 @@ impl Builder<'_, '_> {
             value,
             detail,
             sentiment: sentiment(tone, v).into(),
-            icon: spec.icon.and_then(|i| self.icon(i)),
+            icon: spec.icon.and_then(|i| icon_file(self.view, i)),
             field: spec.field.into(),
         }
     }
@@ -668,33 +713,19 @@ impl Builder<'_, '_> {
             }
             _ => return,
         };
-        let stat = Stat {
-            label,
-            value: text,
-            detail: None,
-            sentiment: "neutral".into(),
-            icon: None,
-            field: field.into(),
-        };
-        self.push(OTHER, stat);
+        self.push(OTHER, stat(label, text, field));
     }
 
     /// Resource costs as the game computes them: `mass × share × spaceResourceToTons`
     /// (TIHabModuleTemplate.BuildMaterials, TIShipModuleTemplate.buildCost & co.). Parts sized
     /// by the ship design cost per GW or per ton; shares remain visible in each stat's detail.
     fn costs(&mut self, kind: Kind, record: &Map<String, Value>) {
-        let n = |f: &str| record.get(f).and_then(|v| v.as_f64().or_else(|| v.as_str()?.trim().parse().ok()));
+        let n = |f: &str| record.get(f).and_then(as_number);
         let map = |f: &str| record.get(f).and_then(Value::as_object);
-        let rules: Vec<&str> = record
-            .get("specialRules")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect();
+        let rules: Vec<&str> = strs(record, "specialRules").collect();
         // With an active helium-3 mine, fissiles in these materials are replaced by water
         // (TIHabModuleTemplate.BuildMaterials/MonthlySupportCost, TIDriveTemplate.GetPerTankPropellantMaterials).
-        let he3 = rules.contains(&"UsesHelium3") || record.get("helium3Fuel").and_then(Value::as_bool) == Some(true);
+        let he3 = rules.contains(&"UsesHelium3") || flag(record, "helium3Fuel");
         let tons = match kind {
             Kind::HabModule => n("baseMass_tons").map(|t| (t, "Base build cost (in space)")),
             Kind::ShipPart(PartKind::PowerPlant) => n("specificPower_tGW").map(|t| (t, "Build cost per GW")),
@@ -725,7 +756,7 @@ impl Builder<'_, '_> {
             }
         }
         if kind == Kind::HabModule {
-            self.hab_cost_notes(&rules, record.get("mine").and_then(Value::as_bool) == Some(true));
+            self.hab_cost_notes(&rules, flag(record, "mine"));
         }
         if let (Some(materials), Some(magazine), Some(ammo_kg)) = (map("ammoMaterials"), n("magazine"), n("ammoMass_kg")) {
             let t = magazine * ammo_kg / 1000.0;
@@ -740,8 +771,7 @@ impl Builder<'_, '_> {
         // salary in `Stability` modules or for alien owners (MonthlyCrewSupportCost).
         if kind == Kind::HabModule {
             let crew = n("crew").unwrap_or(0.0);
-            let alien = record.get("alienModule").and_then(Value::as_bool) == Some(true);
-            let paid = !rules.contains(&"Stability") && !alien;
+            let paid = !rules.contains(&"Stability") && !flag(record, "alienModule");
             let crew_cost = [
                 ("money", if paid { crew * CREW_SALARY_YEAR / 12.0 } else { 0.0 }),
                 ("water", crew * CREW_WATER_TONS_YEAR * RESOURCE_PER_TON / 12.0),
@@ -793,15 +823,13 @@ impl Builder<'_, '_> {
                 continue;
             };
             let (label, icon) = self.material(key);
-            let stat = Stat {
-                label,
-                value: pct(share),
-                detail: None,
-                sentiment: "neutral".into(),
-                icon,
-                field: format!("{field}.{key}"),
-            };
-            self.push(group, stat);
+            self.push(
+                group,
+                Stat {
+                    icon,
+                    ..stat(label, pct(share), format!("{field}.{key}"))
+                },
+            );
         }
     }
 
@@ -848,12 +876,10 @@ impl Builder<'_, '_> {
                 .join(" · ");
             let (label, icon) = self.material(&key);
             let stat = Stat {
-                label,
-                value: amount(v),
                 detail: (!detail.is_empty()).then_some(detail),
                 sentiment: sentiment(tone, v).into(),
                 icon,
-                field: format!("{field}.{key}"),
+                ..stat(label, amount(v), format!("{field}.{key}"))
             };
             self.push(group, stat);
         }
@@ -861,7 +887,7 @@ impl Builder<'_, '_> {
 
     fn material(&self, key: &str) -> (String, Option<String>) {
         match MATERIALS.iter().find(|(k, ..)| *k == key) {
-            Some((_, label, sprite)) => ((*label).to_string(), self.icon(&format!("sprite:{sprite}"))),
+            Some((_, label, sprite)) => ((*label).to_string(), sprite_file(self.view, sprite)),
             None => (humanize(key), None),
         }
     }
@@ -873,12 +899,9 @@ impl Builder<'_, '_> {
             };
             let name = model::TechCategory::parse(category).map_or_else(|| humanize(category), |_| category_label(category));
             let stat = Stat {
-                label: format!("{name} research"),
-                value: signed_pct(bonus),
-                detail: None,
                 sentiment: sentiment(Tone::Up, bonus).into(),
-                icon: self.icon(&format!("sprite:tech_{category}")),
-                field: format!("techBonuses.{category}"),
+                icon: sprite_file(self.view, &format!("tech_{category}")),
+                ..stat(format!("{name} research"), signed_pct(bonus), format!("techBonuses.{category}"))
             };
             self.push("Research bonuses", stat);
         }
@@ -888,13 +911,7 @@ impl Builder<'_, '_> {
     /// the value as a percentage; the others are game constants or runtime state.
     fn hab_rules(&mut self, record: &Map<String, Value>) {
         let value = record.get("specialRulesValue").and_then(Value::as_f64);
-        for rule in record
-            .get("specialRules")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-        {
+        for rule in strs(record, "specialRules") {
             let text = self
                 .texts
                 .get(&format!("HabModuleSpecialRule.{rule}"))
@@ -915,15 +932,7 @@ impl Builder<'_, '_> {
     }
 
     fn module_rules(&mut self, record: &Map<String, Value>) {
-        for rule in record
-            .get("specialModuleRules")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-        {
-            self.stats.tags.push(humanize(rule));
-        }
+        self.stats.tags.extend(strs(record, "specialModuleRules").map(humanize));
     }
 
     /// Armor specialties, labelled with the game's tooltip lines. Values and directions are the
@@ -955,12 +964,9 @@ impl Builder<'_, '_> {
                 .filter(|t| !t.is_empty())
                 .unwrap_or_else(|| humanize(name));
             let stat = Stat {
-                label,
-                value,
-                detail: None,
                 sentiment: sentiment(tone, v).into(),
-                icon: self.icon("sprite:armor"),
-                field: format!("specialties.{name}"),
+                icon: sprite_file(self.view, "armor"),
+                ..stat(label, value, format!("specialties.{name}"))
             };
             self.push("Armor specialties", stat);
         }
@@ -981,15 +987,7 @@ impl Builder<'_, '_> {
             }
         }
         for (t, c) in counts {
-            let stat = Stat {
-                label: humanize(&t),
-                value: c.to_string(),
-                detail: None,
-                sentiment: "neutral".into(),
-                icon: None,
-                field: format!("shipModuleSlots.{t}"),
-            };
-            self.push("Module slots", stat);
+            self.push("Module slots", stat(humanize(&t), c.to_string(), format!("shipModuleSlots.{t}")));
         }
     }
 
@@ -1000,20 +998,12 @@ impl Builder<'_, '_> {
             Some(_) if cooling("closed") => "TIDriveTemplate.ClosedCycle",
             Some(_) if cooling("open") => "TIDriveTemplate.OpenCycle",
             Some(other) => {
-                let stat = Stat {
-                    label: "Cooling".into(),
-                    value: if other == "Calc" {
-                        "Depends on propellant flow".into()
-                    } else {
-                        humanize(other)
-                    },
-                    detail: None,
-                    sentiment: "neutral".into(),
-                    icon: None,
-                    field: "cooling".into(),
+                let value = if other == "Calc" {
+                    "Depends on propellant flow".into()
+                } else {
+                    humanize(other)
                 };
-                self.push(PROPULSION, stat);
-                return;
+                return self.text(PROPULSION, "cooling", "Cooling", value);
             }
             None => return,
         };
@@ -1024,12 +1014,7 @@ impl Builder<'_, '_> {
 
     fn org_notes(&mut self, record: &Map<String, Value>) {
         let names = |field: &str, template: &str| -> Vec<String> {
-            record
-                .get(field)
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
+            strs(record, field)
                 .map(|n| self.view.find(template, n).map_or_else(|| humanize(n), |id| self.view.name(self.texts, id)))
                 .collect()
         };
@@ -1066,7 +1051,7 @@ impl Builder<'_, '_> {
         if record.get("allowedOnMarket").and_then(Value::as_bool) == Some(false) {
             self.stats.notes.push("Never offered in the org market".into());
         }
-        if record.get("grantsMarked").and_then(Value::as_bool) == Some(true)
+        if flag(record, "grantsMarked")
             && let Some(t) = self.texts.get("UI.Orgs.GrantsMarked")
         {
             let marked = self
@@ -1078,66 +1063,20 @@ impl Builder<'_, '_> {
     }
 
     fn links(&mut self, record: &Map<String, Value>) {
-        let r = |id| entity_ref(self.view, self.texts, id, self.spoilers);
-        let mut add = |label: &str, refs: Vec<EntityRef>| {
-            if !refs.is_empty() {
-                self.stats.links.push(StatLinks {
-                    label: label.into(),
-                    entities: refs,
-                });
-            }
-        };
-        let str_field = |f: &str| record.get(f).and_then(Value::as_str);
-        let missions = record
-            .get("missionsGrantedNames")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .filter_map(|n| self.view.find(model::MISSION, n))
-            .map(r)
-            .collect();
-        add("Missions granted", missions);
-        add(
-            "Requires tech",
-            str_field("requiredTechName")
-                .and_then(|n| self.view.find_research(n))
-                .map(r)
-                .into_iter()
-                .collect(),
-        );
-        add(
-            "Upgrades from",
-            str_field("upgradesFromName")
-                .and_then(|n| self.view.find(model::HAB_MODULE, n))
-                .map(r)
-                .into_iter()
-                .collect(),
-        );
-        add(
-            "Project granted on acquisition",
-            str_field("projectGrantedName")
-                .and_then(|n| self.view.find_research(n))
-                .map(r)
-                .into_iter()
-                .collect(),
-        );
-        add(
-            "Unlocks project",
-            str_field("unlocksProjectName")
-                .and_then(|n| self.view.find_research(n))
-                .map(r)
-                .into_iter()
-                .collect(),
-        );
-        if let Some(own) = record.get("dataName").and_then(Value::as_str) {
-            let upgrades = self
-                .view
+        let view = self.view;
+        let name = |field: &str| record.get(field).and_then(Value::as_str);
+        let research = |field: &str| name(field).and_then(|n| view.find_research(n)).into_iter().collect();
+        self.link_names("Missions granted", model::MISSION, strs(record, "missionsGrantedNames"));
+        self.link("Requires tech", research("requiredTechName"));
+        self.link_names("Upgrades from", model::HAB_MODULE, name("upgradesFromName"));
+        self.link("Project granted on acquisition", research("projectGrantedName"));
+        self.link("Unlocks project", research("unlocksProjectName"));
+        if let Some(own) = name("dataName") {
+            let upgrades = view
                 .entities(model::HAB_MODULE)
-                .filter(|&id| self.view.record(id).and_then(|r| r.get("upgradesFromName")).and_then(Value::as_str) == Some(own))
-                .map(r)
+                .filter(|&id| view.record(id).and_then(|r| r.get("upgradesFromName")).and_then(Value::as_str) == Some(own))
                 .collect();
-            add("Upgrades to", upgrades);
+            self.link("Upgrades to", upgrades);
         }
     }
 }

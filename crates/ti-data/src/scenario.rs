@@ -31,7 +31,8 @@ use crate::error::{Error, Result};
 pub const META: &str = "TIMetaTemplate";
 pub const START_TIME: &str = "TIStartTimeTemplate";
 /// The game's default scenario (used for old saves and as the overview default).
-pub const DEFAULT_SCENARIO: &str = "ModernScenario";
+/// Same value as [`ti_save::LEGACY_SCENARIO`], which is the single source of truth.
+pub const DEFAULT_SCENARIO: &str = ti_save::LEGACY_SCENARIO;
 
 /// Index into [`Dataset::scenarios`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -105,6 +106,10 @@ pub(crate) struct Resolution {
     pub selected: Vec<Vec<u16>>,
     /// Union of presence per entity.
     pub presence: Vec<ScenarioSet>,
+    /// Every scenario of the dataset.
+    pub all: ScenarioSet,
+    /// [`Dataset::default_scenario`], resolved once.
+    pub default: Option<ScenarioIdx>,
 }
 
 const ABSENT: u16 = u16::MAX;
@@ -268,8 +273,15 @@ pub(crate) fn build(ds: &mut Dataset) -> Result<()> {
         }
         selected.push(row);
     }
+    let all = ScenarioSet(scenarios.iter().fold(0, |bits, s| bits | 1 << s.idx.0));
+    let default = scenarios.iter().find(|s| s.data_name == DEFAULT_SCENARIO).or(scenarios.first()).map(|s| s.idx);
     ds.scenarios = scenarios;
-    ds.resolution = Resolution { selected, presence };
+    ds.resolution = Resolution {
+        selected,
+        presence,
+        all,
+        default,
+    };
     Ok(())
 }
 
@@ -308,8 +320,14 @@ impl Dataset {
         self.scenarios.iter().find(|s| s.data_name == data_name)
     }
 
+    /// [`DEFAULT_SCENARIO`], or the first scenario when the data lacks it.
     pub fn default_scenario(&self) -> Option<&Scenario> {
-        self.scenario_by_name(DEFAULT_SCENARIO).or_else(|| self.scenarios.first())
+        self.resolution.default.map(|s| self.scenario(s))
+    }
+
+    /// Every scenario of the dataset.
+    pub fn all_scenarios(&self) -> ScenarioSet {
+        self.resolution.all
     }
 
     /// Variant used in a scenario, or `None` if the entity does not exist there.
@@ -395,5 +413,17 @@ mod tests {
         let ds = try_dataset(&[("base", &[(META, metas(max))])], json!({})).unwrap();
         assert_eq!(ds.scenarios().len(), max);
         assert!(ds.scenarios().iter().all(|s| ds.presence(s.meta).contains(s.idx)));
+        assert_eq!(ds.all_scenarios(), ScenarioSet(u64::MAX));
+        // No DEFAULT_SCENARIO in the data: the first scenario in menu order.
+        assert_eq!(ds.default_scenario().map(|s| s.idx), Some(ScenarioIdx(0)));
+    }
+
+    #[test]
+    fn default_scenario_matches_the_save_fallback() {
+        use crate::test_support::{scenario, try_dataset};
+        let metas = vec![scenario("A", 1, &[], None), scenario(DEFAULT_SCENARIO, 2, &[], None)];
+        let ds = try_dataset(&[("base", &[(META, metas)])], json!({})).unwrap();
+        assert_eq!(ds.default_scenario().map(|s| s.data_name.as_str()), Some(ti_save::LEGACY_SCENARIO));
+        assert_eq!(ds.all_scenarios().len(), 2);
     }
 }

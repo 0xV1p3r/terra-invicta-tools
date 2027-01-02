@@ -55,6 +55,20 @@ pub fn asset_file(view: &View<'_>, resource: &str) -> Option<String> {
     view.dataset().asset(resource).map(|a| a.file.clone())
 }
 
+/// Asset file of an inline text sprite (`<sprite name=…>`), if this build has it.
+pub fn sprite_file(view: &View<'_>, name: &str) -> Option<String> {
+    view.dataset().sprite(name).map(|a| a.file.clone())
+}
+
+/// Asset file of an icon table entry: `sprite:<name>` for an inline text sprite (None if
+/// this build lacks it), else already a path under `assets/`.
+pub fn icon_file(view: &View<'_>, icon: &str) -> Option<String> {
+    match icon.strip_prefix("sprite:") {
+        Some(name) => sprite_file(view, name),
+        None => Some(icon.to_string()),
+    }
+}
+
 pub fn entity_ref(view: &View<'_>, texts: &Texts, id: EntityId, spoilers: &std::collections::HashSet<EntityId>) -> EntityRef {
     let e = view.dataset().entity(id);
     let kind = view.kind(id);

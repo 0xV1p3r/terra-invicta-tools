@@ -5,17 +5,7 @@ use super::*;
 pub(super) fn stats(view: &View<'_>, texts: &Texts, id: EntityId, spoilers: &HashSet<EntityId>) -> Option<EntityStats> {
     let record = view.record(id)?.as_object()?;
     let template = view.dataset().entity(id).template.as_ref();
-    let mut b = Builder {
-        view,
-        texts,
-        spoilers,
-        stats: EntityStats {
-            tags: vec![],
-            groups: vec![],
-            notes: vec![],
-            links: vec![],
-        },
-    };
+    let mut b = Builder::new(view, texts, spoilers);
     let mut linked = HashSet::new();
     for reference in view.references_from(id) {
         let path = reference.path.as_ref();
@@ -30,138 +20,25 @@ pub(super) fn stats(view: &View<'_>, texts: &Texts, id: EntityId, spoilers: &Has
             b.stats.links.push(StatLinks { label, entities: vec![entity] });
         }
     }
-    if template == "TIMiningProfileTemplate" {
-        for (key, label, sprite) in [
-            ("water", "Water", "water"),
-            ("volatiles", "Volatiles", "volatiles"),
-            ("metals", "Metals", "metal"),
-            ("nobles", "Noble metals", "metal_noble"),
-            ("fissiles", "Fissiles", "radioactive"),
-        ] {
-            let read = |suffix: &str| record.get(&format!("{key}_{suffix}")).and_then(Value::as_f64).unwrap_or(0.0);
-            let min = read("min");
-            let mean = read("mean");
-            let width = read("width");
-            b.push(
-                "Resource distribution",
-                Stat {
-                    label: label.into(),
-                    value: format!("{} mean", num(mean)),
-                    detail: Some(format!("Minimum {}; distribution width {}; jump {}", num(min), num(width), num(read("jump")))),
-                    sentiment: "neutral".into(),
-                    icon: b.icon(&format!("sprite:{sprite}")),
-                    field: format!("{key}_mean"),
-                },
-            );
-        }
-    }
     if template == "TIStartTimeTemplate"
         && let (Some(year), Some(month), Some(day)) = (record.get("year"), record.get("month"), record.get("day"))
     {
         b.stats.notes.push(format!("Start date: {year}-{month}-{day}"));
     }
     if template == "TIRegionTemplate" {
-        for reference in view.references_to(id) {
-            let Some(claim) = view.record(reference.from) else {
-                continue;
-            };
-            if view.dataset().entity(reference.from).template.as_ref() == "TIBilateralTemplate"
-                && claim.get("initialOwner").and_then(Value::as_bool) == Some(true)
-                && let Some(nation) = claim.get("nation1").and_then(Value::as_str).and_then(|n| view.find("TINationTemplate", n))
-            {
-                b.stats.links.push(StatLinks {
-                    label: "Nation".into(),
-                    entities: vec![entity_ref(view, texts, nation, spoilers)],
-                });
+        for claim in initial_claims(view, id) {
+            if let Some(nation) = claim.get("nation1").and_then(Value::as_str).and_then(|n| view.find("TINationTemplate", n)) {
+                b.link("Nation", vec![nation]);
             }
         }
     }
     for (field, value) in record {
-        if !hidden(field) && !(template == "TIMiningProfileTemplate" && ["_min", "_mean", "_width", "_jump"].iter().any(|suffix| field.ends_with(suffix))) {
+        if !hidden(field) {
             present(&mut b, field, value, group(template, field), &linked, 0);
         }
     }
     if template == "TINationTemplate" {
-        // Region membership is indexed by the reference graph, including scenario variants.
-        let mut regions = HashSet::new();
-        let mut population = 0.0;
-        for reference in view.references_to(id) {
-            let Some(claim) = view.record(reference.from) else {
-                continue;
-            };
-            if view.dataset().entity(reference.from).template.as_ref() != "TIBilateralTemplate"
-                || claim.get("initialOwner").and_then(Value::as_bool) != Some(true)
-            {
-                continue;
-            }
-            let Some(region) = claim.get("region1").and_then(Value::as_str).and_then(|n| view.find("TIRegionTemplate", n)) else {
-                continue;
-            };
-            if regions.insert(region) {
-                population += view
-                    .record(region)
-                    .and_then(|r| r.get("population_Millions"))
-                    .and_then(Value::as_f64)
-                    .unwrap_or(0.0);
-                if claim.get("capitalClaim").and_then(Value::as_bool) == Some(true) {
-                    b.stats.links.push(StatLinks {
-                        label: "Capital".into(),
-                        entities: vec![entity_ref(view, texts, region, spoilers)],
-                    });
-                }
-            }
-        }
-        if !regions.is_empty() {
-            tile(
-                &mut b,
-                "Economy & population",
-                "population_Millions",
-                "Population",
-                format!("{} million", num(population)),
-                Tone::Neutral,
-                population,
-            );
-            let mut ids: Vec<_> = regions.into_iter().collect();
-            ids.sort_by_key(|id| view.dataset().entity(*id).data_name.clone());
-            b.stats.links.push(StatLinks {
-                label: "Regions".into(),
-                entities: ids.into_iter().map(|id| entity_ref(view, texts, id, spoilers)).collect(),
-            });
-            if population > 0.0
-                && let Some(gdp) = record.get("initialGDP").and_then(Value::as_f64)
-            {
-                tile(
-                    &mut b,
-                    "Economy & population",
-                    "perCapitaGDP",
-                    "GDP per capita",
-                    format!("${}", num((gdp / (population * 1e6)).round())),
-                    Tone::Neutral,
-                    gdp,
-                );
-            }
-        }
-    }
-    if template == "TISpaceBodyTemplate"
-        && let (Some(mass), Some(radius)) = (
-            record.get("mass_kg").and_then(Value::as_f64),
-            record
-                .get("equatorialRadius_km")
-                .or_else(|| record.get("meanRadius_km"))
-                .and_then(Value::as_f64),
-        )
-        && radius > 0.0
-    {
-        let gravity = 6.67430e-11 * mass / (radius * 1000.0).powi(2);
-        tile(
-            &mut b,
-            "Physical properties",
-            "surfaceGravity",
-            "Surface gravity",
-            format!("{} m/s²", amount(gravity)),
-            Tone::Neutral,
-            gravity,
-        );
+        nation(&mut b, id, record);
     }
     if b.stats.groups.is_empty() && b.stats.notes.is_empty() && b.stats.links.is_empty() {
         b.stats.notes.push(format!(
@@ -170,6 +47,60 @@ pub(super) fn stats(view: &View<'_>, texts: &Texts, id: EntityId, spoilers: &Has
         ));
     }
     Some(b.stats)
+}
+
+/// Bilateral claims on `id` that hold at the start (nation ↔ region membership). Indexed by
+/// the reference graph, including scenario variants.
+fn initial_claims<'v>(view: &'v View<'_>, id: EntityId) -> impl Iterator<Item = &'v Value> {
+    view.references_to(id).into_iter().filter_map(move |reference| {
+        let claim = view.record(reference.from)?;
+        (view.dataset().entity(reference.from).template.as_ref() == "TIBilateralTemplate" && claim.get("initialOwner").and_then(Value::as_bool) == Some(true))
+            .then_some(claim)
+    })
+}
+
+/// A nation's regions, capital, population and GDP per capita.
+fn nation(b: &mut Builder<'_, '_>, id: EntityId, record: &Map<String, Value>) {
+    let view = b.view;
+    let mut regions = HashSet::new();
+    let mut population = 0.0;
+    for claim in initial_claims(view, id) {
+        let Some(region) = claim.get("region1").and_then(Value::as_str).and_then(|n| view.find("TIRegionTemplate", n)) else {
+            continue;
+        };
+        if regions.insert(region) {
+            population += view
+                .record(region)
+                .and_then(|r| r.get("population_Millions"))
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            if claim.get("capitalClaim").and_then(Value::as_bool) == Some(true) {
+                b.link("Capital", vec![region]);
+            }
+        }
+    }
+    if regions.is_empty() {
+        return;
+    }
+    const ECONOMY: &str = "Economy & population";
+    tile(
+        b,
+        ECONOMY,
+        "population_Millions",
+        "Population",
+        format!("{} million", num(population)),
+        Tone::Neutral,
+        population,
+    );
+    let mut ids: Vec<_> = regions.into_iter().collect();
+    ids.sort_by_key(|id| view.dataset().entity(*id).data_name.clone());
+    b.link("Regions", ids);
+    if population > 0.0
+        && let Some(gdp) = record.get("initialGDP").and_then(Value::as_f64)
+    {
+        let per_capita = format!("${}", num((gdp / (population * 1e6)).round()));
+        tile(b, ECONOMY, "perCapitaGDP", "GDP per capita", per_capita, Tone::Neutral, gdp);
+    }
 }
 
 fn hidden(field: &str) -> bool {
@@ -233,10 +164,6 @@ fn group<'a>(template: &str, field: &'a str) -> &'a str {
             }
         }
         "TIRegionTemplate" => "Population & facilities",
-        "TISpaceBodyTemplate" => "Physical properties",
-        "TIOrbitTemplate" | "TINavigableTemplate" => "Orbit",
-        "TIMiningProfileTemplate" => "Resource distribution",
-        "TIHabSiteTemplate" => "Site",
         "TIArmyTemplate" => "Deployment",
         "TISpaceShipTemplate" => "Ship design",
         "TISpaceFleetTemplate" => "Fleet",
@@ -287,12 +214,7 @@ fn present(b: &mut Builder<'_, '_>, path: &str, value: &Value, group: &str, link
         Value::Number(n) => {
             if let Some(v) = n.as_f64() {
                 let (fmt, tone) = numeric(field);
-                let formatted = if field == "mass_kg" && v.abs() >= 1e15 {
-                    format!("{v:.4e} kg")
-                } else {
-                    format_value(fmt, v)
-                };
-                tile(b, group, path, &label, formatted, tone, v);
+                tile(b, group, path, &label, format_value(fmt, v), tone, v);
             }
         }
         Value::String(s) if !s.is_empty() && s.len() <= 160 && !s.contains('/') && !s.contains('\\') => {
@@ -345,8 +267,6 @@ fn label(field: &str) -> String {
         "initialGDP" => "GDP".into(),
         "population_Millions" => "Population".into(),
         "XPCost" => "XP cost".into(),
-        "equatorialRadius_km" => "Equatorial radius".into(),
-        "mass_kg" => "Mass".into(),
         _ => humanize(field),
     }
 }
@@ -390,18 +310,13 @@ fn tile(b: &mut Builder<'_, '_>, group: &str, path: &str, label: &str, value: St
     let icon = MATERIALS
         .iter()
         .find(|(key, _, _)| lower.contains(&key.to_ascii_lowercase()))
-        .and_then(|(_, _, sprite)| b.icon(&format!("sprite:{sprite}")));
-    b.push(
-        group,
-        Stat {
-            label: label.into(),
-            value,
-            detail: None,
-            sentiment: sentiment(tone, number).into(),
-            icon,
-            field: path.into(),
-        },
-    );
+        .and_then(|(_, _, sprite)| sprite_file(b.view, sprite));
+    let stat = Stat {
+        sentiment: sentiment(tone, number).into(),
+        icon,
+        ..stat(label, value, path)
+    };
+    b.push(group, stat);
 }
 
 #[cfg(test)]
