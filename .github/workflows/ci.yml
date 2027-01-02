@@ -29,6 +29,9 @@ jobs:
       # Installs the toolchain pinned in rust-toolchain.toml.
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          # A pull request's own copy would push main's out of the 10 GB limit.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # The app crate embeds the frontend build; an empty folder is enough to compile it.
       - run: mkdir -p apps/tech-tree/build
       - run: cargo fmt --all --check
