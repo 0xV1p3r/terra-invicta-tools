@@ -6,11 +6,12 @@
 | --- | --- |
 | `crates/ti-extract/` | Rust library and CLI that extract one dataset per game build to `data/<buildId>/` |
 | `crates/ti-unity/` | Reads images from the game's Unity asset bundles |
+| `crates/ti-save/` | Reads campaign saves |
 | `crates/ti-data/` | Rust crate that loads and queries those datasets |
 | `apps/tech-tree/` | The desktop app, built with Tauri 2 and SvelteKit |
 | `docs/research/` | Notes on game rules and save files |
 
-No game data is in the repo or the installers. It is built locally from your own game files. `data/` is gitignored.
+The extracted dataset stays on your machine. It is built locally from your own game files. `data/` is gitignored.
 
 ## Requirements
 
@@ -78,7 +79,7 @@ Give it the data root, not a single build folder. It opens the latest build unle
 
 ### Browser development
 
-`pnpm dev` runs the UI in a browser without Tauri. It reads JSON fixtures from `apps/tech-tree/static/mock/`, which you generate from your local data:
+`pnpm dev` runs the UI in a browser without Tauri. Production builds exclude the development assets in `static/`. The dev server reads JSON fixtures from `apps/tech-tree/static/mock/`, which you generate from your local data:
 
 ```sh
 mkdir -p apps/tech-tree/build   # the app crate won't compile without it
@@ -97,7 +98,6 @@ mkdir -p apps/tech-tree/build
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cargo test -p ti-tech-tree export_bindings
 git diff --exit-code -- apps/tech-tree/src/lib/generated
 ```
 

@@ -51,7 +51,6 @@ import type { TreeEdge } from './generated/TreeEdge';
 export type { TreeEdge } from './generated/TreeEdge';
 import type { EntityKind } from './generated/EntityKind';
 export type { EntityKind } from './generated/EntityKind';
-import type { EntityRef } from './generated/EntityRef';
 export type { EntityRef } from './generated/EntityRef';
 import type { SearchHit } from './generated/SearchHit';
 export type { SearchHit } from './generated/SearchHit';
@@ -129,7 +128,7 @@ export function matchesFilter(n: TreeNode, filter: TreeFilter): boolean {
 }
 
 /** Outside Tauri (plain `pnpm dev` in a browser) the API is served from static fixtures. */
-export const mockMode = !isTauri();
+export const mockMode = import.meta.env.DEV && !isTauri();
 
 /** Error message of a cancelled extraction (`extraction::CANCELLED` in the backend). */
 export const EXTRACTION_CANCELLED = 'Extraction cancelled.';
@@ -366,33 +365,19 @@ const mockApi: typeof tauriApi = {
 		spoiler = false,
 		{ filter = '', offset = 0, limit = null } = {}
 	) => {
-		const rows = await fixture<(WikiEntry | EntityRef)[]>(
-			`wiki-entries-${spoiler ? 'spoiler-' : ''}${template}`
-		);
+		const rows = await fixture<WikiEntry[]>(`wiki-entries-${spoiler ? 'spoiler-' : ''}${template}`);
 		const needle = filter.toLowerCase();
-		const entries = rows
-			.map((entry): WikiEntry =>
-				'entity' in entry ? entry : { entity: entry, subtitle: null, effect: null }
-			)
-			.filter((e) =>
-				`${e.entity.name} ${e.entity.dataName} ${e.subtitle ?? ''}`.toLowerCase().includes(needle)
-			);
+		const entries = rows.filter((e) =>
+			`${e.entity.name} ${e.entity.dataName} ${e.subtitle ?? ''}`.toLowerCase().includes(needle)
+		);
 		return {
 			total: entries.length,
 			entries: entries.slice(offset, limit === null ? undefined : offset + limit)
 		};
 	},
-	// Older fixtures lack the build fields; mock data counts as the latest build of a found folder.
 	getMeta: async () => {
 		if (!mockExtracted) throw 'No extracted game data found. (mock onboarding)';
-		return {
-			latest: true,
-			pinnedBuild: null,
-			dataDirSource: 'found' as const,
-			...(await fixture<Partial<Meta> & Omit<Meta, 'latest' | 'pinnedBuild' | 'dataDirSource'>>(
-				'meta'
-			))
-		};
+		return fixture<Meta>('meta');
 	},
 	listBuilds: async () => {
 		const meta = await fixture<Meta>('meta');
@@ -584,6 +569,8 @@ async function mockPlan(campaign: Campaign): Promise<PlanResult> {
 		steps.filter((s) => (s.entity.kind === 'tech') === tech).reduce((sum, s) => sum + s.cost, 0);
 	return {
 		...plan,
+		// Fixtures recorded before discovery evidence lack it: unknown, as for an older campaign.
+		discovery: plan.discovery ?? {},
 		status,
 		steps,
 		next: plan.next.filter((n) => !done.has(n.key)),
@@ -600,7 +587,13 @@ async function mockPreview(
 ): Promise<ResearchPreview> {
 	const preview = await fixture<ResearchPreview>(name);
 	const { completed, save } = preview.candidate;
-	return { ...preview, candidate: { ...campaign, completed, save, previous } };
+	return {
+		...preview,
+		// See `mockPlan`.
+		discovery: preview.discovery ?? [],
+		addsDiscovery: preview.addsDiscovery ?? false,
+		candidate: { ...campaign, completed, save, previous }
+	};
 }
 
 /** The stored mock campaigns; null before the first list (which stores the sample). */

@@ -91,35 +91,34 @@
 	const filterResult = $derived.by(() => {
 		if (!scene || !mapState.filtersActive) return null;
 		const center = scene.center;
-		const fails = (it: MapItem) =>
-			!(it.body === center && !it.point) &&
-			!mapState.matches(it.type, it.point ? null : (it.body?.info ?? null));
-		const hasMatch = (body: MapBody): boolean =>
-			body.children.some(
-				(c) =>
-					mapState.matches(c.info.bodyType, c.info) ||
-					(c.points.length > 0 && mapState.matches('lagrange', null)) ||
-					hasMatch(c)
-			);
-		const failing = scene.items.filter(fails);
-		const gateways = new Set(
-			failing.filter((it) => !it.point && it.body && hasMatch(it.body)).map((it) => it.key)
-		);
-		// Matches below each gateway, for its hover card.
+		const pointsMatch = mapState.matches('lagrange', null);
+		// Matches among a body's satellites at any depth (one walk gives both the test and the counts).
 		const below = (body: MapBody, acc = { bodies: 0, points: 0 }) => {
 			for (const c of body.children) {
 				if (mapState.matches(c.info.bodyType, c.info)) acc.bodies++;
-				if (mapState.matches('lagrange', null)) acc.points += c.points.length;
+				if (pointsMatch) acc.points += c.points.length;
 				below(c, acc);
 			}
 			return acc;
 		};
+		const failing = scene.items.filter(
+			(it) =>
+				!(it.body === center && !it.point) &&
+				!mapState.matches(it.type, it.point ? null : (it.body?.info ?? null))
+		);
+		// Built here and never mutated after: plain collections, a new result on each change.
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity
+		const gateways = new Map<EntityKey, { bodies: number; points: number }>();
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity
+		const filtered = new Set<EntityKey>();
+		for (const it of failing) {
+			const m = !it.point && it.body ? below(it.body) : null;
+			if (m && m.bodies + m.points > 0) gateways.set(it.key, m);
+			else filtered.add(it.key);
+		}
 		return {
-			filtered: new Set(failing.filter((it) => !gateways.has(it.key)).map((it) => it.key)),
+			filtered,
 			gateways,
-			gatewayMatches: new Map(
-				[...gateways].map((key) => [key, below(scene.byKey.get(key)!.body!)] as const)
-			),
 			matching: scene.items.length - failing.length - 1,
 			total: scene.items.length - 1
 		};
@@ -148,8 +147,11 @@
 
 	/** Loaded (or failed: null) icons by entity key; shared across systems. Not reactive on purpose. */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity
-	const iconCache = new Map<EntityKey, ImageBitmap | null>();
-	let icons = $state.raw<ReadonlyMap<EntityKey, ImageBitmap>>(new Map());
+	const icons = new Map<EntityKey, ImageBitmap | null>();
+	onDestroy(() => {
+		for (const icon of icons.values()) icon?.close();
+		icons.clear();
+	});
 
 	$effect(() => {
 		const s = scene;
@@ -158,16 +160,16 @@
 			for (const it of s.items) {
 				const ref = it.point ? null : it.body?.info.entity;
 				const url = ref ? assetUrl(ref.icon) : null;
-				if (!url || iconCache.has(it.key)) continue;
-				iconCache.set(it.key, null);
+				if (!url || icons.has(it.key)) continue;
+				icons.set(it.key, null);
 				const img = new Image();
-				img.onload = () =>
-					createImageBitmap(img).then((bitmap) => {
-						iconCache.set(it.key, bitmap);
-						icons = new Map(
-							[...iconCache].filter((e): e is [EntityKey, ImageBitmap] => e[1] !== null)
-						);
-					});
+				img.onload = async () => {
+					const bitmap = await createImageBitmap(img).catch(() => null);
+					if (!bitmap) return;
+					if (!icons.has(it.key)) return bitmap.close();
+					icons.set(it.key, bitmap);
+					requestRender();
+				};
 				img.src = url;
 			}
 		});
@@ -231,18 +233,7 @@
 	});
 
 	$effect(() => {
-		void [
-			scene,
-			app.selected,
-			hovered,
-			theme,
-			dpr,
-			icons,
-			filtered,
-			gateways,
-			hideFiltered,
-			obstacles
-		];
+		void [scene, app.selected, hovered, theme, dpr, filtered, gateways, hideFiltered, obstacles];
 		void fontVersion;
 		requestRender();
 	});
@@ -293,7 +284,8 @@
 	const motion = (duration: number) => (reducedMotion ? 0 : duration);
 
 	/** Zoom showing the system's extent clear of the overlays (time bar below, breadcrumb above). */
-	const fitZoom = (s: SystemScene) => (Math.min(width, height - 140) / 2 / s.extent) * 0.95;
+	const zoomToShow = (radius: number) => (Math.min(width, height - 140) / 2 / radius) * 0.95;
+	const fitZoom = (s: SystemScene) => zoomToShow(s.extent);
 
 	function fitAll(duration = 300) {
 		if (scene) camera.animateTo(camera.centered(0, 0, fitZoom(scene)), motion(duration));
@@ -311,8 +303,7 @@
 			.slice(0, 4)
 			.at(-1);
 		if (!reach) return;
-		const zoom = (Math.min(width, height - 140) / 2 / scene.scale(reach)) * 0.95;
-		camera.animateTo(camera.centered(0, 0, zoom), motion(400));
+		camera.animateTo(camera.centered(0, 0, zoomToShow(scene.scale(reach))), motion(400));
 	}
 
 	function centerOn(it: MapItem, zoom = camera.zoom, duration = 400) {
@@ -544,7 +535,8 @@
 		else if (e.key === '+' || e.key === '=') zoomBy(1.25);
 		else if (e.key === '-') zoomBy(0.8);
 		else if (e.key === '0') fitAll();
-		else if (e.key === ' ') mapState.playing = !mapState.playing;
+		// Only with a date to advance (the time bar runs the clock once the data is in).
+		else if (e.key === ' ' && data) mapState.playing = !mapState.playing;
 		else return;
 		e.preventDefault();
 	}
@@ -665,7 +657,7 @@
 	function filterStatus(it: MapItem): string[] {
 		const f = filterResult;
 		if (!f) return [];
-		const below = f.gatewayMatches.get(it.key);
+		const below = f.gateways.get(it.key);
 		if (below) {
 			const what = below.bodies
 				? count(below.bodies, 'matching moon', 'matching moons')
@@ -737,10 +729,9 @@
 	>
 		<canvas bind:this={canvas} class="block size-full" aria-hidden="true"></canvas>
 	</div>
+	<!-- One list for the help popover and screen readers, so they can't drift apart. -->
 	<p id="solar-map-keyboard-help" class="sr-only">
-		Click a body to show its details, double-click it to enter its system of moons. Arrow keys step
-		through the bodies and Lagrange points of the system. Enter opens the selected body's system,
-		Backspace goes up one level. Space plays or pauses time. Plus and minus zoom, 0 fits the system.
+		{HELP.map(([keys, action]) => `${keys}: ${action}.`).join(' ')}
 	</p>
 	<p class="sr-only" aria-live="polite">{announcement}</p>
 
@@ -865,7 +856,7 @@
 			{width}
 			{height}
 			{obstacles}
-			gatewayMatches={filterResult?.gatewayMatches.get(hoveredItem.key) ?? null}
+			gatewayMatches={filterResult?.gateways.get(hoveredItem.key) ?? null}
 			onpointerenter={() => hoveredItem && setHovered(hoveredItem.key)}
 			onpointerleave={() => setHovered(null)}
 			{onwheel}

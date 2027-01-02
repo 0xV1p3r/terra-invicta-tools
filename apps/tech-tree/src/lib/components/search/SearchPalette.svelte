@@ -1,7 +1,8 @@
 <script lang="ts">
-	import { api, assetUrl, type SearchHit, type EntityKind, type TechCategory } from '#lib/api.ts';
+	import { api, assetUrl, type SearchHit, type EntityKind } from '#lib/api.ts';
 	import { spoilersShown } from '#lib/spoilers.svelte.ts';
 	import { app } from '#lib/state.svelte.ts';
+	import { CATEGORIES } from '#lib/categories.ts';
 	import { KIND_LABELS } from '#lib/format.ts';
 	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.ts';
 	import * as Command from '#lib/components/ui/command/index.ts';
@@ -53,16 +54,6 @@
 		codex: BookOpen,
 		other: File
 	} satisfies Record<EntityKind, typeof File>;
-	const categories: Record<TechCategory, string> = {
-		Energy: 'energy',
-		InformationScience: 'information',
-		LifeScience: 'life',
-		Materials: 'materials',
-		MilitaryScience: 'military',
-		SocialScience: 'social',
-		SpaceScience: 'space',
-		Xenology: 'xenology'
-	};
 	$effect(() => {
 		void retry;
 		const text = query.trim();
@@ -121,12 +112,12 @@
 		}}
 		aria-label="Search entities"
 		aria-keyshortcuts="Control+k Meta+k"
-		class="size-8 gap-2 px-0 @min-[1800px]:w-auto @min-[1800px]:border @min-[1800px]:border-input @min-[1800px]:bg-input/30 @min-[1800px]:px-2.5 @min-[1800px]:shadow-2xs @min-[1800px]:dark:hover:bg-input/50"
+		class="size-8 gap-2 px-0 @min-[1850px]:w-auto @min-[1850px]:border @min-[1850px]:border-input @min-[1850px]:bg-input/30 @min-[1850px]:px-2.5 @min-[1850px]:shadow-2xs @min-[1850px]:dark:hover:bg-input/50"
 	>
 		<!-- Collapses to a borderless icon, like the other utilities, when the toolbar is narrow; wide,
 		it reads as a search field. The tooltip still names the shortcut. -->
-		<Search /> <span class="hidden @min-[1800px]:inline">Search…</span><kbd
-			class="ml-4 hidden rounded border px-1 text-[10px] text-muted-foreground @min-[1800px]:inline"
+		<Search /> <span class="hidden @min-[1850px]:inline">Search…</span><kbd
+			class="ml-4 hidden rounded border px-1 text-[10px] text-muted-foreground @min-[1850px]:inline"
 		>
 			Ctrl K
 		</kbd>
@@ -196,7 +187,7 @@
 								class="truncate text-xs text-muted-foreground"
 							>
 								{KIND_LABELS[entity.kind]}{entity.category
-									? ` · ${readableLabel(entity.category)}`
+									? ` · ${CATEGORIES[entity.category].label}`
 									: entity.subtype
 										? ` · ${readableLabel(entity.subtype)}`
 										: ''}
@@ -205,7 +196,7 @@
 						{#if (entity.kind === 'tech' || entity.kind === 'project') && entity.category}
 							<span
 								class="size-2 shrink-0 rounded-full"
-								style:background-color={`var(--category-${categories[entity.category]})`}
+								style:background-color={CATEGORIES[entity.category].cssVar}
 								title={entity.category}
 								aria-label={entity.category}
 							></span>

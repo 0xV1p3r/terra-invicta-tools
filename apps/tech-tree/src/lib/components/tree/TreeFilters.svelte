@@ -68,10 +68,10 @@
 					badge: '@min-[1100px]:h-4 @min-[1100px]:min-w-4 @min-[1100px]:px-1 @min-[1100px]:text-xs'
 				}
 			: {
-					button: '@min-[1800px]:w-auto @min-[1800px]:gap-1.5 @min-[1800px]:px-2',
-					label: '@min-[1800px]:inline',
-					undo: '@min-[1800px]:hidden',
-					badge: '@min-[1800px]:h-4 @min-[1800px]:min-w-4 @min-[1800px]:px-1 @min-[1800px]:text-xs'
+					button: '@min-[1850px]:w-auto @min-[1850px]:gap-1.5 @min-[1850px]:px-2',
+					label: '@min-[1850px]:inline',
+					undo: '@min-[1850px]:hidden',
+					badge: '@min-[1850px]:h-4 @min-[1850px]:min-w-4 @min-[1850px]:px-1 @min-[1850px]:text-xs'
 				}
 	);
 	const kinds = $derived<Kind[]>([

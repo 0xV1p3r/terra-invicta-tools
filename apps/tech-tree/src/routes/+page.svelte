@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
-	import type { Attachment } from 'svelte/attachments';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import PanelLeftClose from '@lucide/svelte/icons/panel-left-close';
 	import PanelLeftOpen from '@lucide/svelte/icons/panel-left-open';
@@ -59,93 +58,6 @@
 
 	/** The tree on screen, for the view controls (null while a new view loads). */
 	let treeGraph = $state.raw<TreeGraph | null>(null);
-	/**
-	 * Keeps the utility cluster at the right end of the toolbar's first row by moving it, in the
-	 * DOM, to just after the groups that fit beside it. The flex row then wraps the rest below, and
-	 * focus visits row 1 (utilities included) before row 2. Groups don't shrink, so their widths
-	 * don't depend on where the utilities sit.
-	 */
-	const pinUtilities: Attachment<HTMLElement> = (toolbar) => {
-		const utilities = toolbar.querySelector<HTMLElement>(':scope > [data-utilities]');
-		if (!utilities) return;
-		const outer = (el: Element) => {
-			const style = getComputedStyle(el);
-			return (
-				el.getBoundingClientRect().width +
-				parseFloat(style.marginLeft) +
-				parseFloat(style.marginRight)
-			);
-		};
-		const place = () => {
-			const style = getComputedStyle(toolbar);
-			const gap = parseFloat(style.columnGap) || 0;
-			let room =
-				toolbar.clientWidth -
-				parseFloat(style.paddingLeft) -
-				parseFloat(style.paddingRight) -
-				utilities.getBoundingClientRect().width;
-			let before: Element | null = null;
-			for (const group of toolbar.children) {
-				if (group === utilities) continue;
-				// Not flex items (e.g. a filter's sr-only description): they take no room.
-				const { position, display } = getComputedStyle(group);
-				if (position === 'absolute' || position === 'fixed' || display === 'none') continue;
-				room -= outer(group) + gap;
-				// Half a pixel of slack for subpixel widths.
-				if (room < -0.5) {
-					before = group;
-					break;
-				}
-			}
-			// Also when detached (a block's teardown that didn't go through `remove()`).
-			if (utilities.parentElement !== toolbar || utilities.nextElementSibling !== before)
-				move(before);
-		};
-		// moveBefore keeps focus (and tooltip state) on the moved controls; insertBefore drops
-		// focus to the body, so put it back.
-		const move = (before: Element | null) => {
-			const host = toolbar as HTMLElement & {
-				moveBefore?: (node: Node, child: Node | null) => void;
-			};
-			if (host.moveBefore) {
-				try {
-					host.moveBefore(utilities, before);
-					return;
-				} catch {
-					// Fall through: moveBefore refuses some moves insertBefore allows.
-				}
-			}
-			const focused = document.activeElement;
-			const refocus = focused instanceof HTMLElement && utilities.contains(focused);
-			toolbar.insertBefore(utilities, before);
-			if (refocus && document.activeElement !== focused) focused.focus({ preventScroll: true });
-		};
-		// Placed between pills, the utilities sit inside the DOM range of the block that renders
-		// them (e.g. the tree filters), and Svelte removes a block's whole range when it goes
-		// (switching to the map). Send them back to the end of the toolbar instead, which no
-		// block range reaches; the mutation observer then places them again.
-		const host = utilities as HTMLElement & { remove: () => void };
-		host.remove = () => move(null);
-		const resized = new ResizeObserver(place);
-		const observe = () => {
-			resized.disconnect();
-			resized.observe(toolbar);
-			for (const group of toolbar.children) resized.observe(group);
-		};
-		// Groups come and go with the view (e.g. sub-tree relationships).
-		const mutated = new MutationObserver(() => {
-			observe();
-			place();
-		});
-		mutated.observe(toolbar, { childList: true });
-		observe();
-		place();
-		return () => {
-			mutated.disconnect();
-			resized.disconnect();
-			delete (host as Partial<typeof host>).remove;
-		};
-	};
 
 	// Scenario and faction names are localized: refetch on a language change (the old metadata
 	// stays on screen meanwhile).
@@ -171,9 +83,8 @@
 	);
 
 	async function chooseDataDir(current?: string) {
-		const { open } = await import('@tauri-apps/plugin-dialog');
-		const path = await open({ directory: true, defaultPath: current });
-		if (typeof path !== 'string') return;
+		const path = await api.pickFolder('Choose the extracted data folder', current);
+		if (!path) return;
 		await switchData(() => api.setDataDir(path));
 	}
 
@@ -210,14 +121,9 @@
 		{#key dataRevision.current}
 			<div class="flex h-screen flex-col overflow-hidden">
 				<h1 class="sr-only">Terra Invicta Tools</h1>
-				<!--
-				Toolbar band across the window, so the details panel doesn't squeeze it. The groups wrap
-				as wholes, and the utilities stay at the right end of the first row: `pinUtilities` moves
-				them in the DOM to just after the last group that fits beside them, so Tab order follows
-				the rows.
-			-->
+				<!-- The left column wraps whole groups. Utilities stay in the top right. -->
 				<div
-					class="@container relative z-10 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b bg-card px-3 py-1.5 shadow-sm"
+					class="@container relative z-10 grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-3 border-b bg-card px-3 py-1.5 shadow-sm max-sm:grid-cols-1"
 					role="region"
 					aria-label={app.page === 'map'
 						? 'Map toolbar'
@@ -226,59 +132,46 @@
 							: app.page === 'equipment'
 								? 'Equipment toolbar'
 								: 'Tree toolbar'}
-					{@attach pinUtilities}
 				>
-					<!-- Side panel toggles sit outermost, on their panel's side. -->
-					{#if app.planning}
-						<Pill aria-label="Plan panel">
-							<Tip text={planUi.panelOpen ? 'Hide plan panel' : 'Show plan panel'}>
-								<Button
-									variant="ghost"
-									size="icon"
-									class={pillIcon}
-									aria-label="Plan panel"
-									aria-pressed={planUi.panelOpen}
-									onclick={() => planUi.togglePanel()}
-								>
-									{#if planUi.panelOpen}<PanelLeftClose />{:else}<PanelLeftOpen />{/if}
-								</Button>
-							</Tip>
-						</Pill>
-					{/if}
-					{#if app.page === 'map'}
-						<Pill aria-label="Bodies pane">
-							<Tip text={mapState.paneOpen ? 'Hide bodies pane' : 'Show bodies pane'}>
-								<Button
-									variant="ghost"
-									size="icon"
-									class={pillIcon}
-									aria-label="Bodies pane"
-									aria-pressed={mapState.paneOpen}
-									onclick={() => (mapState.paneOpen = !mapState.paneOpen)}
-								>
-									{#if mapState.paneOpen}<PanelLeftClose />{:else}<PanelLeftOpen />{/if}
-								</Button>
-							</Tip>
-						</Pill>
-					{/if}
-					<ViewBar graph={treeGraph} />
-					<!--
-						Scope and the filter pills are toolbar items of their own, so each wraps on its own.
-						The plan page shows the campaign's scenario and faction instead of a scope.
-					-->
-					{#if app.page === 'plan'}
-						<PlanToolbar />
-					{:else if app.page === 'equipment'}
-						<EquipmentScope />
-					{:else}
-						<ScopeBar />
-					{/if}
-					{#if app.page === 'tree'}
-						<TreeFilters />
-					{:else if app.page === 'map'}
-						<MapToolbar />
-					{/if}
-					<Pill class="ml-auto gap-0.5" aria-label="Search and settings" data-utilities>
+					<div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+						{#if app.planning || app.page === 'map'}
+							{@const label = app.planning ? 'Plan panel' : 'Bodies pane'}
+							{@const open = app.planning ? planUi.panelOpen : mapState.paneOpen}
+							<Pill aria-label={label}>
+								<Tip text={`${open ? 'Hide' : 'Show'} ${label.toLowerCase()}`}>
+									<Button
+										variant="ghost"
+										size="icon"
+										class={pillIcon}
+										aria-label={label}
+										aria-pressed={open}
+										onclick={() => {
+											if (app.planning) planUi.togglePanel();
+											else mapState.paneOpen = !open;
+										}}
+									>
+										{#if open}<PanelLeftClose />{:else}<PanelLeftOpen />{/if}
+									</Button>
+								</Tip>
+							</Pill>
+						{/if}
+						<ViewBar graph={treeGraph} />
+						{#if app.page === 'plan'}
+							<PlanToolbar />
+						{:else if app.page === 'equipment'}
+							<EquipmentScope />
+						{:else}
+							<ScopeBar />
+						{/if}
+						{#if app.page === 'tree'}
+							<div class="flex max-w-full flex-wrap items-center gap-x-3 gap-y-1.5">
+								<TreeFilters />
+							</div>
+						{:else if app.page === 'map'}
+							<MapToolbar />
+						{/if}
+					</div>
+					<Pill class="gap-0.5 justify-self-end" aria-label="Search and settings">
 						<SearchPalette />
 						<WikiDialog />
 						<PillDivider />

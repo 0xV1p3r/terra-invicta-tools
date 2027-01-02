@@ -8,12 +8,14 @@ import pkg from './package.json' with { type: 'json' };
 
 const host = process.env.TAURI_DEV_HOST;
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
 	plugins: [
 		tailwindcss(),
 		sveltekit({
 			preprocess: vitePreprocess(),
 			// Tauri serves a static single-page app; see src/routes/+layout.ts
+			// Only ship checked-in public assets. static/mock contains local game data.
+			files: { assets: command === 'serve' ? 'static' : 'public' },
 			adapter: adapter({ fallback: 'index.html' })
 		})
 	],
@@ -28,4 +30,4 @@ export default defineConfig({
 		hmr: host ? { protocol: 'ws', host, port: 1421 } : undefined,
 		watch: { ignored: ['**/src-tauri/**'] }
 	}
-});
+}));

@@ -16,6 +16,8 @@ export interface SceneNode {
 	cost: string;
 	kind: string;
 	flags: FlagInfo[];
+	incoming: SceneEdge[];
+	outgoing: SceneEdge[];
 	/** Truncated/wrapped labels, filled lazily by the renderer per font. */
 	labels: Map<string, string[]>;
 }
@@ -64,7 +66,6 @@ export interface Scene {
 	 * read differently from edges merely crossing a trunk.
 	 */
 	junctions: Path2D;
-	edgeList: SceneEdge[];
 	/** Bundled edges touching a node (for highlighting the selection and hover). */
 	edgesOf: Map<EntityKey, EdgePaths>;
 	/** Uniform grid of node indices for hit-testing and culling. */
@@ -128,6 +129,8 @@ export function buildScene(graph: TreeGraph, options: SceneOptions): Scene {
 		cost: formatCost(item.cost),
 		kind: item.kind === 'tech' ? 'Tech' : 'Project',
 		flags: activeFlags(item.flags),
+		incoming: [],
+		outgoing: [],
 		labels: new Map()
 	}));
 	const byKey = new Map(nodes.map((n) => [n.key, n]));
@@ -170,7 +173,6 @@ export function buildScene(graph: TreeGraph, options: SceneOptions): Scene {
 
 	const bundled: EdgePaths = { solid: new Path2D(), dashed: new Path2D() };
 	const edgesOf = new Map<EntityKey, EdgePaths>();
-	const edgeList: SceneEdge[] = [];
 	const segments: TrunkSegment[] = [];
 	for (const e of graph.edges) {
 		const from = byKey.get(e.from);
@@ -179,7 +181,9 @@ export function buildScene(graph: TreeGraph, options: SceneOptions): Scene {
 		const ends = [from.x + w, from.y + h / 2, to.x, to.y + h / 2] as const;
 		const hidden = e.redundant && options.hideRedundant;
 		const trunked = bundledPath(...ends, e.points, hidden ? [] : segments);
-		edgeList.push({ from: e.from, to: e.to, alternative: e.alternative, bundled: trunked });
+		const edge = { from: e.from, to: e.to, alternative: e.alternative, bundled: trunked };
+		from.outgoing.push(edge);
+		to.incoming.push(edge);
 		const kind = e.alternative ? 'dashed' : 'solid';
 		if (!hidden) bundled[kind].addPath(trunked);
 		for (const key of [e.from, e.to]) {
@@ -198,7 +202,6 @@ export function buildScene(graph: TreeGraph, options: SceneOptions): Scene {
 		bounds,
 		bundled,
 		junctions: junctionDots(segments),
-		edgeList,
 		edgesOf,
 		grid
 	};
@@ -241,27 +244,15 @@ export function lineageOf(scene: Scene, key: EntityKey): Lineage {
 	const nodes = new Set<EntityKey>();
 	const bundled: EdgePaths = { solid: new Path2D(), dashed: new Path2D() };
 	if (!scene.byKey.has(key)) return { nodes, bundled };
-	const incoming = new Map<EntityKey, SceneEdge[]>();
-	const outgoing = new Map<EntityKey, SceneEdge[]>();
-	for (const edge of scene.edgeList) {
-		for (const [map, endpoint] of [
-			[incoming, edge.to],
-			[outgoing, edge.from]
-		] as const) {
-			const list = map.get(endpoint);
-			if (list) list.push(edge);
-			else map.set(endpoint, [edge]);
-		}
-	}
 	const traversed = new Set<SceneEdge>();
 	for (const direction of ['from', 'to'] as const) {
-		const adjacency = direction === 'from' ? incoming : outgoing;
+		const links = direction === 'from' ? 'incoming' : 'outgoing';
 		const seen = new Set<EntityKey>([key]);
 		const pending = [key];
 		while (pending.length) {
 			const current = pending.pop()!;
 			nodes.add(current);
-			for (const edge of adjacency.get(current) ?? []) {
+			for (const edge of scene.byKey.get(current)![links]) {
 				traversed.add(edge);
 				const next = edge[direction];
 				if (seen.has(next)) continue;
@@ -283,18 +274,12 @@ const importanceCache = new WeakMap<Scene, Map<EntityKey, number>>();
 export function importanceOf(scene: Scene): Map<EntityKey, number> {
 	const cached = importanceCache.get(scene);
 	if (cached) return cached;
-	const outgoing = new Map<EntityKey, EntityKey[]>();
-	for (const e of scene.edgeList) {
-		const list = outgoing.get(e.from);
-		if (list) list.push(e.to);
-		else outgoing.set(e.from, [e.to]);
-	}
 	const importance = new Map<EntityKey, number>();
 	for (const n of scene.nodes) {
 		const seen = new Set<EntityKey>([n.key]);
 		const pending = [n.key];
 		while (pending.length) {
-			for (const next of outgoing.get(pending.pop()!) ?? []) {
+			for (const { to: next } of scene.byKey.get(pending.pop()!)!.outgoing) {
 				if (seen.has(next)) continue;
 				seen.add(next);
 				pending.push(next);

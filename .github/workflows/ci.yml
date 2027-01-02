@@ -37,7 +37,6 @@ jobs:
       - run: cargo test --workspace
       - name: Check generated TypeScript bindings
         run: |
-          cargo test -p ti-tech-tree export_bindings
           git diff --exit-code -- apps/tech-tree/src/lib/generated
 
   frontend:
@@ -61,6 +60,13 @@ jobs:
       - run: pnpm check
       - run: pnpm lint
       - run: pnpm test
+      - name: Keep local game fixtures out of installers
+        run: |
+          mkdir -p static/mock
+          echo '{}' > static/mock/meta.json
+          pnpm build
+          test ! -e build/mock/meta.json
+          test ! -e build/static/mock/meta.json
 
   # The planner journeys in a browser, on a synthetic backend: no game data needed.
   browser:

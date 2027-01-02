@@ -29,6 +29,7 @@
 	import { spoilersShown } from '#lib/spoilers.svelte.ts';
 	import { app } from '#lib/state.svelte.ts';
 	import { Camera, viewToRemember, type View as CameraView } from './camera';
+	import { canvasId as canvasIdOf, Lru, requestKey as keyOf, treeRequest } from './canvas-request';
 	import { CHECK_GLYPH, FLAGS, GOAL_GLYPH } from './flags';
 	import HoverCard from './HoverCard.svelte';
 	import MiniMap from './MiniMap.svelte';
@@ -47,43 +48,25 @@
 	/** The tree page's filters apply (the plan page has none of its own besides "Completed"). */
 	const filtered = $derived(app.page === 'tree' && view.kind === 'full');
 
-	/** The equipment page's scope is not the tree's, which waits hidden behind it. */
-	const scope = $derived($state.snapshot(app.page === 'equipment' ? app.scope : app.dataScope));
-
 	/** Everything the current view depends on; a loaded graph is only "current" for its key. */
 	const request = $derived(
-		view.kind === 'path'
-			? {
-					kind: 'path' as const,
-					campaign: campaign.activeId,
-					// The path is refetched with the plan (its total is the plan's remaining cost).
-					plan: campaign.planInput,
-					mergeEdges: settings.mergeLinks
-				}
-			: view.kind === 'subtree'
-				? {
-						kind: 'subtree' as const,
-						scope,
-						args: {
-							root: view.root,
-							direction: view.direction,
-							alternatives: view.alternatives,
-							maxDepth: null
-						},
-						mergeEdges: settings.mergeLinks
-					}
-				: view.kind === 'focus'
-					? { kind: 'focus' as const, scope, root: view.root }
-					: {
-							kind: 'full' as const,
-							layout: view.layout,
-							mergeEdges: settings.mergeLinks,
-							scope,
-							// Highlight mode loads everything and dims non-matches (layout stays put).
-							filter: settings.filterMode === 'highlight' || !filtered ? NO_FILTER : app.filter
-						}
+		treeRequest(view, {
+			// The equipment page's scope is not the tree's, which waits hidden behind it.
+			scope: $state.snapshot(app.page === 'equipment' ? app.scope : app.dataScope),
+			campaign: campaign.activeId,
+			// The path is refetched with the plan (its total is the plan's remaining cost).
+			plan: view.kind === 'path' ? campaign.planInput : '',
+			mergeEdges: settings.mergeLinks,
+			// Highlight mode loads everything and dims non-matches (layout stays put).
+			filter:
+				view.kind === 'full' && filtered && settings.filterMode !== 'highlight'
+					? app.filter
+					: NO_FILTER
+		})
 	);
-	const requestKey = $derived(JSON.stringify(request));
+	/** Strings, so the loading effect only reruns when the request really changes. */
+	const requestKey = $derived(keyOf(request));
+	const canvasId = $derived(canvasIdOf(request));
 
 	/** The active campaign's statuses, steps and goals for the renderer (plan page only). */
 	const marks = $derived(app.planning && campaign.view.plan ? campaign.view : null);
@@ -112,8 +95,16 @@
 	const hiddenKey = $derived(
 		completedOut && settings.filterMode === 'hide' ? [...marks!.done].sort().join('\n') : ''
 	);
+	/** The hidden completed research (null = none hidden), rebuilt only when `hiddenKey` changes. */
+	const hidden = $derived(hiddenKey ? new Set(hiddenKey.split('\n')) : null);
 
-	let loaded = $state.raw<{ key: string; graph: TreeGraph } | null>(null);
+	/** The graph on screen, with its request key, canvas id and node keys. */
+	let loaded = $state.raw<{
+		key: string;
+		id: string;
+		graph: TreeGraph;
+		keys: ReadonlySet<EntityKey>;
+	} | null>(null);
 	let loading = $state(false);
 	let error = $state<string | null>(null);
 	/** Bumped by "Retry" to run the request again. */
@@ -123,6 +114,12 @@
 	const ready = $derived(loaded?.key === requestKey);
 	$effect(() => {
 		shown = ready ? graph : null;
+	});
+	// The app's node keys describe the canvas's current spot only: none while another loads (a
+	// campaign's path keeps its keys while it is refetched after an edit).
+	const NO_KEYS: ReadonlySet<EntityKey> = new Set();
+	$effect(() => {
+		app.treeKeys = loaded && loaded.id === canvasId ? loaded.keys : NO_KEYS;
 	});
 	/**
 	 * Research on screen that may not be named (plan page with spoilers off). A string so the scene
@@ -148,8 +145,7 @@
 		const graph = named;
 		if (!graph) return null;
 		const options = { hideRedundant: settings.hideRedundantLinks };
-		if (!hiddenKey) return buildScene(graph, options);
-		const hidden = new Set(hiddenKey.split('\n'));
+		if (!hidden) return buildScene(graph, options);
 		return buildScene(
 			{
 				...graph,
@@ -164,90 +160,82 @@
 	 * The full tree is large; keep the last few (per layout, page and scope) to make going back,
 	 * and switching between the tree and plan pages, instant.
 	 */
-	// Plain caches, not state: nothing renders from them directly.
-	// eslint-disable-next-line svelte/prefer-svelte-reactivity
-	const fullCache = new Map<string, TreeGraph>();
-	const FULL_CACHE_SIZE = 4;
+	const fullCache = new Lru<TreeGraph>(4);
+	/** Id of the latest load; a response for an older one is dropped. */
 	let latest = 0;
 
 	/**
-	 * Where the camera was, per view the canvas showed: switching between the tree and plan
-	 * pages returns to the same spot. A campaign's path keeps one entry across edits, so marking
-	 * research doesn't refit it.
+	 * Where the camera was, per canvas spot (`canvasId`): switching between the tree and plan
+	 * pages returns to the same spot, and a campaign's path keeps its camera across edits.
 	 */
-	// eslint-disable-next-line svelte/prefer-svelte-reactivity
-	const cameras = new Map<string, CameraView | null>();
-	const CAMERAS_SIZE = 8;
-	const cameraKey = (key: string) => {
-		const req = JSON.parse(key) as typeof request;
-		return req.kind === 'path' ? `path:${req.campaign}` : key;
-	};
+	const cameras = new Lru<CameraView | null>(8);
 
-	function show(key: string, g: TreeGraph) {
+	function show(key: string, id: string, g: TreeGraph) {
 		// Called from the loading effect: reading `loaded` there must not make it a dependency.
 		const current = untrack(() => loaded);
 		const left =
 			current && viewToRemember(current.graph.nodes.length, fitted === current.graph, camera);
-		if (current && left !== undefined) {
-			const previous = cameraKey(current.key);
-			cameras.delete(previous);
-			cameras.set(previous, left);
-			if (cameras.size > CAMERAS_SIZE) cameras.delete(cameras.keys().next().value!);
+		if (current && left !== undefined) cameras.set(current.id, left);
+		loaded = { key, id, graph: g, keys: new Set(g.nodes.map((n) => n.key)) };
+	}
+
+	function load(req: typeof request): Promise<TreeGraph> | null {
+		switch (req.kind) {
+			case 'path': {
+				// The campaign as it is now, which `req.plan` keys (read untracked, so e.g. renaming
+				// the campaign doesn't refetch). No campaign yet: the plan page shows its empty state.
+				const c = untrack(() => campaign.active && $state.snapshot(campaign.active));
+				return (
+					c &&
+					api.getPlanGraph(
+						untrack(() => app.scope.lang),
+						c,
+						req.mergeEdges
+					)
+				);
+			}
+			case 'full':
+				return api.getTree(req.scope, req.filter, req.layout, req.mergeEdges);
+			case 'focus':
+				return api.getFocus(req.scope, req.root);
+			case 'subtree': {
+				const { root, direction, alternatives } = req;
+				const args = { root, direction, alternatives, maxDepth: null };
+				return api.getSubtree(req.scope, args, req.mergeEdges);
+			}
 		}
-		app.treeKeys = new Set(g.nodes.map((n) => n.key));
-		loaded = { key, graph: g };
 	}
 
-	function planArgs() {
-		const c = campaign.active;
-		return c && { lang: app.scope.lang, campaign: $state.snapshot(c) };
-	}
-
+	// Runs when the request key changes (or on "Retry"), not when the request object is merely
+	// rebuilt (e.g. by a page switch) with the same content.
 	$effect(() => {
 		const key = requestKey;
-		const req = request;
+		const id = canvasId;
 		void attempt;
+		const req = untrack(() => request);
+		const current = untrack(() => loaded);
 		const cached = req.kind === 'full' ? fullCache.get(key) : undefined;
-		if (cached) {
+		// Already on screen (e.g. back before a newer view finished loading), or cached.
+		if (current?.key === key || cached) {
 			latest++;
 			loading = false;
 			error = null;
-			show(key, cached);
+			if (cached && current?.key !== key) show(key, id, cached);
 			return;
 		}
-		const id = ++latest;
-		loading = true;
+		const run = ++latest;
+		const promise = load(req);
 		error = null;
-		// The campaign and language as they are now, which `req.plan` keys (read untracked, so
-		// e.g. renaming the campaign doesn't refetch).
-		const path = req.kind === 'path' ? untrack(planArgs) : null;
-		if (req.kind === 'path' && !path) {
-			// No campaign yet (the plan page shows its empty state instead).
-			latest++;
-			loading = false;
-			return;
-		}
-		const promise =
-			req.kind === 'path'
-				? api.getPlanGraph(path!.lang, path!.campaign, req.mergeEdges)
-				: req.kind === 'full'
-					? api.getTree(req.scope, req.filter, req.layout, req.mergeEdges)
-					: req.kind === 'focus'
-						? api.getFocus(req.scope, req.root)
-						: api.getSubtree(req.scope, req.args, req.mergeEdges);
-		promise.then(
+		loading = promise !== null;
+		promise?.then(
 			(g) => {
-				if (id !== latest) return;
-				if (req.kind === 'full') {
-					fullCache.delete(key);
-					fullCache.set(key, g);
-					if (fullCache.size > FULL_CACHE_SIZE) fullCache.delete(fullCache.keys().next().value!);
-				}
-				show(key, g);
+				if (run !== latest) return;
+				if (req.kind === 'full') fullCache.set(key, g);
+				show(key, id, g);
 				loading = false;
 			},
 			(e) => {
-				if (id !== latest) return;
+				if (run !== latest) return;
 				error = String(e);
 				loading = false;
 			}
@@ -457,7 +445,7 @@
 		untrack(() => {
 			measureOverlays();
 			const target = focus ? s.byKey.get(focus) : undefined;
-			const remembered = g !== fitted ? cameras.get(cameraKey(requestKey)) : undefined;
+			const remembered = g !== fitted ? cameras.get(loaded!.id) : undefined;
 			if (remembered) {
 				fitted = g;
 				camera.set(remembered);
@@ -476,7 +464,7 @@
 				fitted = g;
 				centerOn(target, Math.max(camera.zoom, 0.9));
 				app.focus = null;
-			} else if (hiddenKey && hiddenKey.split('\n').includes(focus)) {
+			} else if (hidden?.has(focus)) {
 				// Hidden as completed: show completed research, focus once the scene has it.
 				settings.showCompleted = true;
 			} else if (filtersOn) {

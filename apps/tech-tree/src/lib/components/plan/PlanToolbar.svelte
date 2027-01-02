@@ -18,6 +18,7 @@
 	import type { Campaign } from '#lib/api.ts';
 	import { campaign } from '#lib/campaign.svelte.ts';
 	import Pill, { pillItem, pillToggle, segmented } from '#lib/components/toolbar/Pill.svelte';
+	import { scopeLabel } from '#lib/components/scope/names.ts';
 	import Tip from '#lib/components/toolbar/Tip.svelte';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -35,11 +36,6 @@
 	let deleting = $state.raw<Campaign | null>(null);
 
 	const label = $derived(campaign.active?.name ?? 'No campaign');
-	const scopeLabel = (c: Campaign) =>
-		[
-			app.meta?.scenarios.find((s) => s.name === c.scenario)?.label ?? c.scenario,
-			app.meta?.factions.find((f) => f.name === c.faction)?.label ?? c.faction
-		].join(' · ');
 	const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
 	// The way back lasts until the plan page is left.
@@ -67,7 +63,7 @@
 	<DropdownMenu.Root>
 		<Tip
 			text={campaign.active
-				? `Campaign: ${campaign.active.name} (${scopeLabel(campaign.active)})`
+				? `Campaign: ${campaign.active.name} (${scopeLabel(campaign.active.scenario, campaign.active.faction)})`
 				: 'Plan research for a campaign'}
 		>
 			<DropdownMenu.Trigger>
@@ -86,7 +82,7 @@
 								<span class="font-medium">{label}</span>{#if campaign.active}<span
 										class="text-muted-foreground"
 									>
-										{` · ${scopeLabel(campaign.active)}`}
+										{` · ${scopeLabel(campaign.active.scenario, campaign.active.faction)}`}
 									</span>{/if}
 							</span>
 						</span>
@@ -107,7 +103,9 @@
 							<DropdownMenu.RadioItem value={c.id} closeOnSelect disabled={!c.id}>
 								<span class="grid min-w-0">
 									<span class="truncate">{c.name}</span>
-									<span class="truncate text-xs text-muted-foreground">{scopeLabel(c)}</span>
+									<span class="truncate text-xs text-muted-foreground">
+										{scopeLabel(c.scenario, c.faction)}
+									</span>
 								</span>
 							</DropdownMenu.RadioItem>
 						{/each}

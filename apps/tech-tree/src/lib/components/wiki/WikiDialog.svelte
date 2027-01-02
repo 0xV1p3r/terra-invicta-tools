@@ -37,15 +37,12 @@
 	/** Entries fetched per request ("Show more" fetches the next page). */
 	const PAGE = 200;
 	let sectionFilter = $state('');
-	let filter = $state('');
-	/** `filter` once typing pauses: what the loaded entries match. */
-	let appliedFilter = $state('');
 	let query = $state('');
-	/** Loaded pages of the section's entries matching `appliedFilter`. */
+	/** Loaded pages of the section's entries matching `wiki.filter`. */
 	let entries = $state.raw<WikiEntry[]>([]);
-	/** All entries matching `appliedFilter`, loaded or not. */
+	/** All entries matching `wiki.filter`, loaded or not. */
 	let total = $state(0);
-	let loadingMore = $state(false);
+
 	/** Bumped by every fresh entry request; responses of older ones are dropped. */
 	let generation = 0;
 	/** Section and scope of the loaded entries, so a filter change keeps them on screen. */
@@ -79,6 +76,8 @@
 			(s) => s.template === wiki.template && !!s.spoiler === !!wiki.section?.spoiler
 		)
 	);
+	/** Regular sections first, then spoilers, then technical ones. */
+	const groupRank = (group: string) => (group === 'Technical' ? 2 : group === 'Spoilers' ? 1 : 0);
 	const sectionId = (s: { template: string; spoiler?: boolean }) => `${s.template}|${!!s.spoiler}`;
 	const hiddenHits = $derived(
 		settings.wikiSpoilers ? 0 : hits.filter((h) => h.entity.spoiler).length
@@ -110,11 +109,7 @@
 					if (!stale) {
 						wiki.sections = result
 							.filter((s) => spoilers || !s.spoiler)
-							.sort(
-								(a, b) =>
-									(a.group === 'Technical' ? 2 : a.group === 'Spoilers' ? 1 : 0) -
-									(b.group === 'Technical' ? 2 : b.group === 'Spoilers' ? 1 : 0)
-							);
+							.sort((a, b) => groupRank(a.group) - groupRank(b.group));
 						untrack(() => {
 							if (!wiki.template && !wiki.selected) {
 								const initial =
@@ -138,21 +133,11 @@
 		};
 	});
 	$effect(() => {
-		const text = filter;
-		if (!text) {
-			appliedFilter = '';
-			return;
-		}
-		const timer = setTimeout(() => (appliedFilter = text), 150);
-		return () => clearTimeout(timer);
-	});
-	$effect(() => {
 		const scope = $state.snapshot(app.dataScope);
 		void entriesRetry;
 		const template = wiki.template;
 		const spoiler = wiki.section?.spoiler ?? false;
-		const text = appliedFilter;
-		void settings.wikiSpoilers;
+		const text = wiki.filter;
 		if (!wiki.open || !template) return;
 		const id = ++generation;
 		const key = JSON.stringify([scope, template, spoiler]);
@@ -163,61 +148,38 @@
 			entriesFor = key;
 		}
 		loading = true;
-		loadingMore = false;
 		error = '';
 		cursor = 0;
-		api
-			.getWikiEntries(scope, template, spoiler, {
-				filter: text,
-				offset: 0,
-				// A reload (e.g. on reopening the wiki) keeps the pages loaded before.
-				limit: untrack(() => Math.max(PAGE, entries.length))
-			})
-			.then(
-				(page) => {
-					if (id !== generation) return;
-					entries = page.entries;
-					total = page.total;
-					for (const e of page.entries) wiki.remember(e.entity.key, !!e.entity.spoiler);
-				},
-				(cause) => {
-					if (id === generation) error = String(cause);
-				}
-			)
-			.finally(() => {
-				if (id === generation) loading = false;
-			});
+		const timer = setTimeout(() => void fetchPage(id, 0), text ? 150 : 0);
 		return () => {
-			// Makes this request's late response stale.
-			if (id === generation) generation++;
+			clearTimeout(timer);
+			generation++;
 		};
 	});
-	/** Append the next page of the current section and filter. */
 	function loadMore() {
-		const template = wiki.template;
-		if (!template || loading || loadingMore || entries.length >= total) return;
-		const id = generation;
-		loadingMore = true;
-		api
-			.getWikiEntries($state.snapshot(app.dataScope), template, wiki.section?.spoiler ?? false, {
-				filter: appliedFilter,
-				offset: entries.length,
-				limit: PAGE
-			})
-			.then(
-				(page) => {
-					if (id !== generation) return;
-					entries = [...entries, ...page.entries];
-					total = page.total;
-					for (const e of page.entries) wiki.remember(e.entity.key, !!e.entity.spoiler);
-				},
-				(cause) => {
-					if (id === generation) error = String(cause);
-				}
-			)
-			.finally(() => {
-				if (id === generation) loadingMore = false;
-			});
+		if (!loading && entries.length < total) void fetchPage(generation, entries.length);
+	}
+	async function fetchPage(id: number, offset: number) {
+		const section = wiki.section;
+		if (!section) return;
+		loading = true;
+		try {
+			const page = await api.getWikiEntries(
+				$state.snapshot(app.dataScope),
+				section.template,
+				section.spoiler,
+				// A reload (e.g. on reopening the wiki) keeps the pages loaded before.
+				{ filter: wiki.filter, offset, limit: offset ? PAGE : Math.max(PAGE, entries.length) }
+			);
+			if (id !== generation) return;
+			entries = offset ? [...entries, ...page.entries] : page.entries;
+			total = page.total;
+			for (const e of page.entries) wiki.remember(e.entity.key, !!e.entity.spoiler);
+		} catch (cause) {
+			if (id === generation) error = String(cause);
+		} finally {
+			if (id === generation) loading = false;
+		}
 	}
 	$effect(() => {
 		const scope = $state.snapshot(app.dataScope);
@@ -250,11 +212,6 @@
 			clearTimeout(timer);
 		};
 	});
-	$effect(() => {
-		void wiki.template;
-		void wiki.section?.spoiler;
-		filter = '';
-	});
 	/**
 	 * Closing the wiki unmounts its columns: remembers how far one was scrolled, and scrolls back
 	 * once the same `contents` show again (null while they load).
@@ -278,7 +235,7 @@
 	keepScroll(
 		() => listViewport,
 		() =>
-			matching.length ? JSON.stringify(global ? query.trim() : [wiki.section, appliedFilter]) : null
+			matching.length ? JSON.stringify(global ? query.trim() : [wiki.section, wiki.filter]) : null
 	);
 	keepScroll(
 		() => pageViewport,
@@ -336,13 +293,13 @@
 	<Button
 		variant="ghost"
 		size="sm"
-		class="size-8 gap-2 px-0 @min-[1800px]:w-auto @min-[1800px]:border @min-[1800px]:border-input @min-[1800px]:bg-input/30 @min-[1800px]:px-2.5 @min-[1800px]:shadow-2xs @min-[1800px]:dark:hover:bg-input/50"
+		class="size-8 gap-2 px-0 @min-[1850px]:w-auto @min-[1850px]:border @min-[1850px]:border-input @min-[1850px]:bg-input/30 @min-[1850px]:px-2.5 @min-[1850px]:shadow-2xs @min-[1850px]:dark:hover:bg-input/50"
 		disabled={!app.meta}
 		onclick={() => wiki.show()}
 		aria-label="Browse the wiki"
 		aria-keyshortcuts="Control+Shift+k Meta+Shift+k"
 	>
-		<BookOpen /><span class="hidden @min-[1800px]:inline">Wiki</span>
+		<BookOpen /><span class="hidden @min-[1850px]:inline">Wiki</span>
 	</Button>
 </Tip>
 <Dialog.Root bind:open={wiki.open}>
@@ -402,19 +359,13 @@
 										.includes(sectionFilter.toLowerCase())) as item (sectionId(item))}
 								{@const SectionIcon = wikiIcon(item.template, item.group)}
 								<Button
-									variant={wiki.template === item.template &&
-									!!wiki.section?.spoiler === !!item.spoiler
-										? 'secondary'
-										: 'ghost'}
+									variant={section === item ? 'secondary' : 'ghost'}
 									class="{group === 'Technical'
 										? 'text-muted-foreground'
 										: group === 'Spoilers'
 											? 'text-warning'
 											: ''} h-auto min-h-9 w-full justify-start gap-2 text-left whitespace-normal"
-									aria-current={wiki.template === item.template &&
-									!!wiki.section?.spoiler === !!item.spoiler
-										? 'page'
-										: undefined}
+									aria-current={section === item ? 'page' : undefined}
 									onclick={() => {
 										wiki.show(item.template, !!item.spoiler);
 										query = '';
@@ -485,7 +436,7 @@
 						</Select.Content>
 					</Select.Root>
 					{#if !global && wiki.template}<Input
-							bind:value={filter}
+							bind:value={wiki.filter}
 							placeholder="Filter name or data name…"
 							aria-label="Filter entries"
 						/>{/if}
@@ -558,10 +509,6 @@
 											title={entry.subtitle}
 										>
 											{entry.subtitle}
-										</Card.Description>{/if}{#if cursor === i && wiki.selected !== entity.key}<Card.Description
-											class="mt-1 text-xs"
-										>
-											Enter to open
 										</Card.Description>{/if}{#if global}<Card.Description class="text-xs">
 											{KIND_LABELS[entity.kind]} · {wiki.label(entity.template)}
 										</Card.Description>{/if}
@@ -569,10 +516,10 @@
 							</Button>{/each}
 						{#if remaining > 0 && !error}<Button
 								variant="outline"
-								disabled={loadingMore}
+								disabled={loading}
 								onclick={loadMore}
 							>
-								{loadingMore ? 'Loading…' : `Show more (${remaining.toLocaleString()} remaining)`}
+								{loading ? 'Loading…' : `Show more (${remaining.toLocaleString()} remaining)`}
 							</Button>{/if}
 					</Card.Content>
 				</ScrollArea>

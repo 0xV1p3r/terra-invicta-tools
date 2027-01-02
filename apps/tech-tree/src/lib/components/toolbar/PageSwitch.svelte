@@ -41,7 +41,7 @@
 	spacing={0.5}
 	class={segmented}
 	value={app.page}
-	onValueChange={(v) => v && (app.page = v as Page)}
+	onValueChange={(v) => v && app.showPage(v as Page)}
 	aria-label="Page"
 >
 	{#each PAGES as p (p.value)}

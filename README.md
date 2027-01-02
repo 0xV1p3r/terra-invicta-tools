@@ -65,4 +65,4 @@ See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for requirements, the extraction 
 
 [MIT](LICENSE).
 
-This is a fan project with no connection to Pavonis Interactive or Hooded Horse. The game's data and images belong to its publisher and are not in this repository or the installers.
+This is a fan project with no connection to Pavonis Interactive or Hooded Horse. The game's data and images belong to its publisher. The app includes research category icons. It reads the rest of the game data and artwork from your installation.
